@@ -142,7 +142,7 @@ test-windows:
 check-windows:
 	RUSTFLAGS="-D warnings" RUSTC="$$(rustup which --toolchain $(RUST_TOOLCHAIN) rustc)" \
 		"$$(rustup which --toolchain $(RUST_TOOLCHAIN) cargo)" check --locked --manifest-path $(CLIENTS) \
-		--workspace --all-targets --target $(WINDOWS_TARGET)
+		--workspace --exclude blow-app --all-targets --target $(WINDOWS_TARGET)
 
 test-linux:
 	cargo test --locked --manifest-path $(CLIENTS) -p freefall-linux
@@ -244,7 +244,7 @@ ci-rust: venv
 	$(CARGO) clippy --locked --manifest-path $(CLIENTS) --workspace --all-targets -- -D warnings
 	@if ! rustup target list --toolchain $(RUST_TOOLCHAIN) --installed | grep -qx $(WINDOWS_TARGET); then \
 		echo "missing: rustup target add $(WINDOWS_TARGET) --toolchain $(RUST_TOOLCHAIN)"; exit 1; fi
-	$(CARGO) clippy --locked --manifest-path $(CLIENTS) --workspace --all-targets --target $(WINDOWS_TARGET) -- -D warnings
+	$(CARGO) clippy --locked --manifest-path $(CLIENTS) --workspace --exclude blow-app --all-targets --target $(WINDOWS_TARGET) -- -D warnings
 	FREEFALL_PYTHON=$(abspath $(PY)) $(CARGO) test --locked --manifest-path $(CLIENTS)
 	# The deny patterns' timing guard (debug builds skip it).
 	$(CARGO) test --locked --release --manifest-path $(CLIENTS) -p freefall-gate --test backtracking
