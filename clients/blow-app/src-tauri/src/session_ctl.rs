@@ -16,6 +16,16 @@ use crate::brain_ctl::BrainManager;
 use crate::state::{AppStatus, BlowSettings, ConfirmBroker};
 use crate::win_ui;
 
+pub struct TaskLaunch {
+    pub brain: Arc<BrainManager>,
+    pub broker: ConfirmBroker,
+    pub settings: BlowSettings,
+    pub prompt: String,
+    pub mode: Mode,
+    pub target_app: Option<String>,
+    pub drive_consent: bool,
+}
+
 #[derive(Default)]
 pub struct SessionController {
     active_stop: Mutex<Option<Arc<AtomicBool>>>,
@@ -58,25 +68,15 @@ impl SessionController {
         false
     }
 
-    pub fn start_task(
-        self: &Arc<Self>,
-        app: AppHandle,
-        brain: Arc<BrainManager>,
-        broker: ConfirmBroker,
-        settings: BlowSettings,
-        prompt: String,
-        mode: Mode,
-        target_app: Option<String>,
-        drive_consent: bool,
-    ) -> Result<(), String> {
-        let prompt = prompt.trim().to_string();
-        if prompt.is_empty() {
+    pub fn start_task(self: &Arc<Self>, app: AppHandle, mut launch: TaskLaunch) -> Result<(), String> {
+        launch.prompt = launch.prompt.trim().to_string();
+        if launch.prompt.is_empty() {
             return Err("Enter a prompt first".into());
         }
-        if mode == Mode::Background && target_app.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        if launch.mode == Mode::Background && launch.target_app.as_deref().is_none_or(|s| s.trim().is_empty()) {
             return Err("Background mode requires selecting a running target window".into());
         }
-        if mode == Mode::Drive && !(drive_consent || settings.drive_consent) {
+        if launch.mode == Mode::Drive && !(launch.drive_consent || launch.settings.drive_consent) {
             return Err("Drive mode requires accepting the Drive consent disclosure in Settings".into());
         }
 
@@ -93,18 +93,7 @@ impl SessionController {
         std::thread::Builder::new()
             .name("blow-session".into())
             .spawn(move || {
-                let res = run_session_thread(
-                    &controller,
-                    &app,
-                    &brain,
-                    &broker,
-                    &settings,
-                    &prompt,
-                    mode,
-                    target_app.as_deref(),
-                    drive_consent || settings.drive_consent,
-                    &stop_flag,
-                );
+                let res = run_session_thread(&controller, &app, &launch, &stop_flag);
                 {
                     let mut active = controller.active_stop.lock().unwrap_or_else(|e| e.into_inner());
                     *active = None;
@@ -131,18 +120,19 @@ impl SessionController {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_session_thread(
     controller: &SessionController,
     app: &AppHandle,
-    brain: &BrainManager,
-    broker: &ConfirmBroker,
-    settings: &BlowSettings,
-    prompt: &str,
-    mode: Mode,
-    target_app: Option<&str>,
-    drive_consent: bool,
+    launch: &TaskLaunch,
     stop_flag: &Arc<AtomicBool>,
+) -> Result<String, String> {
+    let brain = &launch.brain;
+    let broker = &launch.broker;
+    let settings = &launch.settings;
+    let prompt = launch.prompt.as_str();
+    let mode = launch.mode;
+    let target_app = launch.target_app.as_deref();
+    let drive_consent = launch.drive_consent || settings.drive_consent;
 ) -> Result<String, String> {
     controller.set_status(app, AppStatus::Acting, "Connecting to brain…");
     let (url, owner_token, note) = brain.ensure(settings)?;

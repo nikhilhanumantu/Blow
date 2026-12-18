@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 mod creds;
 mod state;
@@ -158,13 +158,15 @@ mod desktop {
         let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         state.session.start_task(
             app,
-            Arc::clone(&state.brain),
-            state.broker.clone(),
-            settings,
-            prompt,
-            parsed_mode,
-            target_app,
-            drive_consent,
+            crate::session_ctl::TaskLaunch {
+                brain: Arc::clone(&state.brain),
+                broker: state.broker.clone(),
+                settings,
+                prompt,
+                mode: parsed_mode,
+                target_app,
+                drive_consent,
+            },
         )
     }
 
