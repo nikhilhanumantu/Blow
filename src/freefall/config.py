@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .datadir import default_data_dir
+
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "openai": ["OPENAI_API_KEY"],
@@ -288,7 +290,7 @@ class Config:
     # storage
     runs_dir: str = "runs"
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
-    data_dir: str = str(Path.home() / ".freefall")
+    data_dir: str = field(default_factory=lambda: str(default_data_dir()))
     # Per-app notes (data_dir/app-notes.json, `freefall notes`): sent to the
     # model only for the app they are written for. False: never sent. A
     # client can turn them off per session (session.create `app_notes: false`).

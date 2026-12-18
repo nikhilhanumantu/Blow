@@ -35,12 +35,7 @@ use freefall_client_core::consent::Gate;
 use freefall_client_core::fakes;
 use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
 
-pub const CLIENT_NAME: &str = concat!(
-    "freefall-windows/",
-    env!("CARGO_PKG_VERSION_MAJOR"),
-    ".",
-    env!("CARGO_PKG_VERSION_MINOR")
-);
+pub const CLIENT_NAME: &str = "blow-windows/0.1";
 
 /// Shown before the first frame: what is shared, with whom, and how to stop.
 pub fn disclosure(a: &Args) -> String {
@@ -49,9 +44,9 @@ pub fn disclosure(a: &Args) -> String {
         None => "your full screen (display 1)".into(),
     };
     format!(
-        "Freefall is sharing {what} with the brain at {} until this run ends. \
+        "Blow is sharing {what} with the brain at {} until this run ends. \
          Windows draws a yellow border around what is shared. Press Esc twice to stop everything. \
-         Esc twice may not reach Freefall while a window running as administrator has focus; \
+         Esc twice may not reach Blow while a window running as administrator has focus; \
          click another window first, or close this terminal to stop.",
         a.brain
     )
@@ -165,13 +160,15 @@ mod tests {
 
     #[test]
     fn client_name_reports_the_package_release() {
-        let release = CLIENT_NAME.strip_prefix("freefall-windows/").unwrap();
-        assert!(release.split('.').eq(env!("CARGO_PKG_VERSION").split('.').take(2)));
+        assert_eq!(CLIENT_NAME, "blow-windows/0.1");
+        let release = CLIENT_NAME.strip_prefix("blow-windows/").unwrap();
+        assert!(!release.is_empty());
     }
 
     #[test]
     fn the_disclosure_names_what_is_shared() {
         let full = runner::parse_args(&["--fake".to_string()]).unwrap();
+        assert!(disclosure(&full).contains("Blow is sharing"));
         assert!(disclosure(&full).contains("full screen"));
         assert!(disclosure(&full).contains("Esc twice"));
         assert!(

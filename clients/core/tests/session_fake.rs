@@ -209,6 +209,59 @@ fn confirmations_are_denied_and_queries_never_read_other_apps() {
 }
 
 #[test]
+fn interactive_confirmation_callback_answers_allow_and_deny() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let seen = Arc::new(AtomicUsize::new(0));
+    let seen_cb = Arc::clone(&seen);
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    c.cfg.confirm = ConfirmPolicy::Ask(Arc::new(move |req| {
+        seen_cb.fetch_add(1, Ordering::SeqCst);
+        req.summary.contains("allow-me")
+    }));
+
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k_allow", "cmd_id": "c1", "summary": "allow-me", "countdown_s": 30}),
+    );
+    c.pump(T).unwrap();
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k_allow", "approved": true})
+    );
+
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k_deny", "cmd_id": "c2", "summary": "deny-me", "countdown_s": 30}),
+    );
+    c.pump(T).unwrap();
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k_deny", "approved": false})
+    );
+    assert_eq!(seen.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn blow_windows_drive_session_sends_windows_platform_and_consent() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("blow-windows/0.1");
+    cfg.mode = Mode::Drive;
+    cfg.drive_consent = true;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    assert_eq!(create["client"], json!("blow-windows/0.1"));
+    assert_eq!(create["platform"], json!("windows"));
+    assert_eq!(create["mode"], json!("drive"));
+    assert_eq!(create["drive_consent"], json!(true));
+}
+
+#[test]
 fn private_background_session_acts_on_the_target_without_the_pointer() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     h.tree.borrow_mut().extend([

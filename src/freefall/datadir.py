@@ -29,6 +29,15 @@ RUNS_DIR = "runs"
 LOG_NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}\.jsonl")
 
 
+def default_data_dir() -> Path:
+    """Default data folder: %APPDATA%\\Blow on Windows, ~/.freefall elsewhere."""
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "Blow"
+    return Path.home() / ".freefall"
+
+
 @dataclass(frozen=True)
 class Store:
     """One thing in the folder: what it is called, what it holds, its size."""

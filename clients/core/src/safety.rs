@@ -2,7 +2,10 @@
 //! agent, the session mode gates every command, and confirmations default to
 //! deny. Mirrors `KillSwitch` and `InputArbiter` in the Swift client.
 
-use crate::protocol::Mode;
+use std::fmt;
+use std::sync::Arc;
+
+use crate::protocol::{ConfirmRequest, Mode};
 
 /// Tag put on every input event the agent posts, so the monitor can tell agent
 /// input from the user's. Same value as the Python core and the Swift client.
@@ -126,12 +129,45 @@ impl InputArbiter {
     }
 }
 
-/// What a client without UI answers to `confirm.request`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How the client answers `confirm.request`. Headless clients default to
+/// `Deny`; GUI clients supply `Ask` to prompt the user interactively.
+#[derive(Clone, Default)]
 pub enum ConfirmPolicy {
     #[default]
     Deny,
     Approve,
+    Ask(Arc<dyn Fn(&ConfirmRequest) -> bool + Send + Sync>),
+}
+
+impl ConfirmPolicy {
+    pub fn decide(&self, req: &ConfirmRequest) -> bool {
+        match self {
+            ConfirmPolicy::Deny => false,
+            ConfirmPolicy::Approve => true,
+            ConfirmPolicy::Ask(ask) => ask(req),
+        }
+    }
+}
+
+impl fmt::Debug for ConfirmPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConfirmPolicy::Deny => f.write_str("Deny"),
+            ConfirmPolicy::Approve => f.write_str("Approve"),
+            ConfirmPolicy::Ask(_) => f.write_str("Ask(..)"),
+        }
+    }
+}
+
+impl PartialEq for ConfirmPolicy {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (ConfirmPolicy::Deny, ConfirmPolicy::Deny) => true,
+            (ConfirmPolicy::Approve, ConfirmPolicy::Approve) => true,
+            (ConfirmPolicy::Ask(a), ConfirmPolicy::Ask(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?
@@ -226,5 +262,25 @@ mod tests {
         );
         assert!(check_mode(Mode::Guide, Some(Mode::Guide), true, true).is_err());
         assert_eq!(ConfirmPolicy::default(), ConfirmPolicy::Deny);
+    }
+
+    #[test]
+    fn confirm_policy_supports_interactive_ask_callback() {
+        let req = ConfirmRequest {
+            confirm_id: "c1".into(),
+            cmd_id: Some("cmd_1".into()),
+            summary: "press #1 (button \"Send\")".into(),
+            countdown_s: 30.0,
+        };
+        assert!(!ConfirmPolicy::Deny.decide(&req));
+        assert!(ConfirmPolicy::Approve.decide(&req));
+
+        let allow = ConfirmPolicy::Ask(Arc::new(|r| r.summary.contains("Send")));
+        let deny = ConfirmPolicy::Ask(Arc::new(|r| r.summary.contains("Cancel")));
+        assert!(allow.decide(&req));
+        assert!(!deny.decide(&req));
+        assert_eq!(format!("{allow:?}"), "Ask(..)");
+        assert_eq!(allow, allow.clone());
+        assert_ne!(allow, deny);
     }
 }

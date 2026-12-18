@@ -52,3 +52,11 @@ def test_only_the_final_paths_matter_and_an_explicit_dot_is_valid(tmp_path, monk
 
     cfg = load_config(path, {"runs_dir": "."})
     assert (cfg.data_dir, cfg.runs_dir) == ("my saved data", ".")
+
+
+def test_default_data_dir_uses_appdata_blow_on_windows(tmp_path, monkeypatch):
+    from freefall import datadir
+
+    monkeypatch.setattr(datadir.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    assert datadir.default_data_dir() == tmp_path / "Roaming" / "Blow"

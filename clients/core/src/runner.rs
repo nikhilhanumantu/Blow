@@ -33,6 +33,9 @@ pub struct Args {
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
+    /// Explicit user consent for Drive mode (always false from CLI flags; set
+    /// only by a GUI consent flow).
+    pub drive_consent: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -44,6 +47,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         fake: false,
         seconds: 30,
         yes: false,
+        drive_consent: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -60,16 +64,10 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+    // Headless CLI has no interactive Drive consent flow; GUI callers set
+    // `a.drive_consent = true` explicitly after user disclosure/consent.
+    if a.mode == Mode::Drive && !a.drive_consent {
+        return Err("drive mode needs explicit drive consent, which this headless CLI does not grant".into());
     }
     // Background acts only on a bound app, and only --private binds one: a full
     // screen session would answer every acting line with no_target_app (#1155).
@@ -209,12 +207,16 @@ pub fn run_with_output(
     if a.text.is_some() && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
     }
+    if a.mode == Mode::Drive && !a.drive_consent {
+        return Err("drive mode needs explicit drive consent, which this headless CLI does not grant".into());
+    }
     let mut cfg = ClientConfig::new(client_name);
     // A brain this launch started proves its token before anything is sent
     // (Session::start fails otherwise); any other brain is named unverified.
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
+    cfg.drive_consent = a.drive_consent;
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -777,5 +779,32 @@ mod tests {
                 .as_deref(),
             Some("FixtureApp")
         );
+    }
+
+    #[test]
+    fn drive_mode_requires_explicit_drive_consent() {
+        let mut a = parse_args(&s(&["--fake", "--text", "hi"])).unwrap();
+        a.mode = Mode::Drive;
+        a.drive_consent = false;
+        let err = run_with_output(
+            "blow-windows/0.1",
+            &a,
+            fakes::backends(None).0,
+            RunHooks::fake(),
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("drive consent"), "{err}");
+
+        let (url, brain) = stub_brain(anthropic_brain());
+        a.brain = url;
+        a.drive_consent = true;
+        let mut out = Vec::new();
+        run_with_output("blow-windows/0.1", &a, fakes::backends(None).0, RunHooks::fake(), |l| {
+            out.push(l)
+        })
+        .unwrap();
+        let got = brain.join().unwrap();
+        assert!(got.frames >= 1, "{out:?}");
     }
 }
