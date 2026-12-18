@@ -133,7 +133,6 @@ fn run_session_thread(
     let mode = launch.mode;
     let target_app = launch.target_app.as_deref();
     let drive_consent = launch.drive_consent || settings.drive_consent;
-) -> Result<String, String> {
     controller.set_status(app, AppStatus::Acting, "Connecting to brain…");
     let (url, owner_token, note) = brain.ensure(settings)?;
     if let Some(n) = note {
