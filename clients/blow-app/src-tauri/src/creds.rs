@@ -69,8 +69,10 @@ mod imp {
             let cred = &*ptr;
             let bytes = std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize);
             let words: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             let text = String::from_utf16_lossy(&words);
             CredFree(ptr as *const c_void);
