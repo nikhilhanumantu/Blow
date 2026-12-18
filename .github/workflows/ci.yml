@@ -108,6 +108,8 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --no-self-update
           rustup target add x86_64-pc-windows-msvc --toolchain "$RUST_TOOLCHAIN"
+      - name: Build Blow frontend assets
+        run: npm --prefix clients/blow-app ci && npm --prefix clients/blow-app run build
       - name: Clippy (warnings are errors) and every client test, end to end with the real brain
         if: runner.os != 'Windows'
         run: make ci-rust

@@ -1,0 +1,30 @@
+[package]
+name = "blow-app"
+description = "Blow Windows desktop shell (Tauri v2)"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "blow-app"
+path = "src/main.rs"
+
+[dependencies]
+freefall-client-core.workspace = true
+freefall-windows = { path = "../../windows" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "=2.13.1", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "=2.4.1"
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+tauri-build = "=2.8.1"
