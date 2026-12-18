@@ -107,26 +107,28 @@ fn start_or_connect(settings: &BlowSettings) -> Result<BrainHandle, String> {
     };
 
     let base_addr: SocketAddr = "127.0.0.1:8765".parse().map_err(|e| format!("addr: {e}"))?;
-    let probe = |a: &SocketAddr| owner::probe(&a.to_string(), Duration::from_millis(300));
-    let addr = match owner::place(base_addr, probe)? {
-        Place::Freefall => {
+    let (addr, moved) = match owner::place(base_addr, &|a| owner::listener(a, Duration::from_secs(1)))? {
+        Place::Use(existing) => {
             return Ok(BrainHandle {
-                url: DEFAULT_BRAIN_URL.into(),
+                url: owner::url(existing),
                 owner_token: None,
                 started: None,
-                note: Some("Using already-running brain on port 8765".into()),
+                note: Some("Using already-running brain".into()),
             });
         }
-        Place::Use(addr) => addr,
+        Place::Start { addr, moved } => (addr, moved),
     };
 
     let token = owner::random_hex()?;
     let cmd = configured_command(&python, addr, &token, settings);
     let started = StartedBrain::start(cmd, addr, START_WAIT)?;
-    let notes = started.notes();
-    let note = if notes.is_empty() { None } else { Some(notes.join("; ")) };
+    let mut notes = started.notes();
+    if let Some(m) = moved {
+        notes.insert(0, m);
+    }
+    let note = (!notes.is_empty()).then(|| notes.join("; "));
     Ok(BrainHandle {
-        url: format!("ws://{addr}/v1/session"),
+        url: owner::url(addr),
         owner_token: Some(token),
         started: Some(started),
         note,
