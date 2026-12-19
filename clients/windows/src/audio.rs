@@ -519,11 +519,14 @@ mod tests {
         let mut rs = PcmResampler::to_target(44_100);
         let mut out = Vec::new();
         for _ in 0..10 {
-            let chunk = vec![0i16; 441]; // 10 ms mono at 44.1 kHz
+            let chunk = vec![0i16; 441]; // 10 ms mono at 44.1 kHz (100 ms total)
             rs.push_i16_interleaved(&chunk, 1, &mut out);
         }
         let samples = out.len() / 2;
-        assert!((238..=242).contains(&samples), "expected ~240 samples, got {samples}");
+        assert!(
+            (2398..=2402).contains(&samples),
+            "expected ~2400 samples, got {samples}"
+        );
     }
 
     #[test]
