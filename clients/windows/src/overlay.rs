@@ -114,14 +114,14 @@ mod win_d2d {
     use freefall_client_core::draw::{DrawCommand, DrawShape};
     use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows::Win32::Graphics::Direct2D::Common::{
-        D2D_POINT_2F, D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+        D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
     };
     use windows::Win32::Graphics::Direct2D::{
         D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES,
         D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
     };
     use windows::Win32::Graphics::DirectWrite::{
-        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMIBOLD,
+        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
         DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -138,6 +138,7 @@ mod win_d2d {
         WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows::core::{PCWSTR, w};
+    use windows_numerics::Vector2;
 
     use super::{OverlayScene, SceneItem};
 
@@ -254,7 +255,7 @@ mod win_d2d {
                     .CreateTextFormat(
                         w!("Segoe UI"),
                         None,
-                        DWRITE_FONT_WEIGHT_SEMIBOLD,
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
                         DWRITE_FONT_STYLE_NORMAL,
                         DWRITE_FONT_STRETCH_NORMAL,
                         15.0,
@@ -408,7 +409,7 @@ mod win_d2d {
                         let (rx_pt, _) = Self::map_pt(item, nums[0] + nums[2], nums[1]);
                         let r = (rx_pt - cx).abs().max(8.0);
                         let el = D2D1_ELLIPSE {
-                            point: D2D_POINT_2F { x: cx, y: cy },
+                            point: Vector2 { X: cx, Y: cy },
                             radiusX: r,
                             radiusY: r,
                         };
@@ -419,9 +420,9 @@ mod win_d2d {
                         let (x1, y1) = Self::map_pt(item, nums[0], nums[1]);
                         let (x2, y2) = Self::map_pt(item, nums[0] + nums[2], nums[1] + nums[3]);
                         let el = D2D1_ELLIPSE {
-                            point: D2D_POINT_2F {
-                                x: (x1 + x2) * 0.5,
-                                y: (y1 + y2) * 0.5,
+                            point: Vector2 {
+                                X: (x1 + x2) * 0.5,
+                                Y: (y1 + y2) * 0.5,
                             },
                             radiusX: ((x2 - x1) * 0.5).abs().max(4.0),
                             radiusY: ((y2 - y1) * 0.5).abs().max(4.0),
@@ -433,8 +434,8 @@ mod win_d2d {
                         let (x1, y1) = Self::map_pt(item, nums[0], nums[1]);
                         let (x2, y2) = Self::map_pt(item, nums[2], nums[3]);
                         self.target.DrawLine(
-                            D2D_POINT_2F { x: x1, y: y1 },
-                            D2D_POINT_2F { x: x2, y: y2 },
+                            Vector2 { X: x1, Y: y1 },
+                            Vector2 { X: x2, Y: y2 },
                             &brush,
                             stroke_w,
                             None,
@@ -446,8 +447,8 @@ mod win_d2d {
                                 let ax = x2 - head * (angle + delta).cos();
                                 let ay = y2 - head * (angle + delta).sin();
                                 self.target.DrawLine(
-                                    D2D_POINT_2F { x: x2, y: y2 },
-                                    D2D_POINT_2F { x: ax, y: ay },
+                                    Vector2 { X: x2, Y: y2 },
+                                    Vector2 { X: ax, Y: ay },
                                     &brush,
                                     stroke_w,
                                     None,
@@ -458,7 +459,7 @@ mod win_d2d {
                     DrawShape::Step if nums.len() == 2 => {
                         let (cx, cy) = Self::map_pt(item, nums[0], nums[1]);
                         let el = D2D1_ELLIPSE {
-                            point: D2D_POINT_2F { x: cx, y: cy },
+                            point: Vector2 { X: cx, Y: cy },
                             radiusX: 14.0,
                             radiusY: 14.0,
                         };
@@ -537,8 +538,8 @@ mod win_d2d {
                             let (x1, y1) = Self::map_pt(item, pair[0], pair[1]);
                             let (x2, y2) = Self::map_pt(item, pair[2], pair[3]);
                             self.target.DrawLine(
-                                D2D_POINT_2F { x: x1, y: y1 },
-                                D2D_POINT_2F { x: x2, y: y2 },
+                                Vector2 { X: x1, Y: y1 },
+                                Vector2 { X: x2, Y: y2 },
                                 &brush,
                                 stroke_w,
                                 None,
@@ -557,8 +558,8 @@ mod win_d2d {
                             let (x1, y1) = Self::map_pt(item, cx, cy);
                             let (x2, y2) = Self::map_pt(item, nx, ny);
                             self.target.DrawLine(
-                                D2D_POINT_2F { x: x1, y: y1 },
-                                D2D_POINT_2F { x: x2, y: y2 },
+                                Vector2 { X: x1, Y: y1 },
+                                Vector2 { X: x2, Y: y2 },
                                 if item.cmd.shape == DrawShape::Marker {
                                     &fill
                                 } else {
@@ -691,24 +692,24 @@ mod tests {
         let reg = [0.0, 0.0, 1920.0, 1080.0];
         let fr = [1920, 1080];
 
-        let c1 = parse_draw("box 10 10 50 50 @a").unwrap();
-        let c2 = parse_draw("box 20 20 60 60 @a").unwrap();
+        let c1 = parse_draw("box", "10 10 50 50 @a").unwrap();
+        let c2 = parse_draw("box", "20 20 60 60 @a").unwrap();
         scene.apply(&c1, reg, fr, now).unwrap();
         scene.apply(&c2, reg, fr, now).unwrap();
         assert_eq!(scene.items.len(), 1);
         assert_eq!(scene.items[0].cmd.nums, vec![20, 20, 60, 60]);
 
         for i in 0..MAX_KEPT {
-            let k = parse_draw(&format!("box {i} 0 10 10 @k{i} keep")).unwrap();
+            let k = parse_draw("box", &format!("{i} 0 10 10 @k{i} keep")).unwrap();
             scene.apply(&k, reg, fr, now).unwrap();
         }
-        let extra_kept = parse_draw("box 0 0 10 10 @over keep").unwrap();
+        let extra_kept = parse_draw("box", "0 0 10 10 @over keep").unwrap();
         assert_eq!(scene.apply(&extra_kept, reg, fr, now).unwrap_err(), "draw_limit");
 
         // Erase by @id and clear.
-        scene.apply(&parse_draw("erase @a").unwrap(), reg, fr, now).unwrap();
+        scene.apply(&parse_draw("erase", "@a").unwrap(), reg, fr, now).unwrap();
         assert!(!scene.items.iter().any(|it| it.cmd.id.as_deref() == Some("a")));
-        scene.apply(&parse_draw("clear").unwrap(), reg, fr, now).unwrap();
+        scene.apply(&parse_draw("clear", "").unwrap(), reg, fr, now).unwrap();
         assert!(!scene.has_drawings(now));
     }
 
@@ -716,7 +717,7 @@ mod tests {
     fn scene_expires_non_kept_drawings_after_ttl() {
         let mut scene = OverlayScene::new();
         let t0 = Instant::now();
-        let mut cmd = parse_draw("circle 50 50 20").unwrap();
+        let mut cmd = parse_draw("circle", "50 50 20").unwrap();
         cmd.ttl_ms = Some(1000);
         scene.apply(&cmd, [0.0, 0.0, 100.0, 100.0], [100, 100], t0).unwrap();
         assert!(scene.has_drawings(t0 + Duration::from_millis(500)));
