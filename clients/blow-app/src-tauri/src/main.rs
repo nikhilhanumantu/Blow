@@ -180,6 +180,29 @@ mod desktop {
     }
 
     #[tauri::command]
+    fn toggle_voice(
+        app: AppHandle,
+        state: State<'_, AppState>,
+        mode: String,
+        target_app: Option<String>,
+        drive_consent: bool,
+    ) -> Result<&'static str, String> {
+        let parsed_mode = Mode::parse(&mode).ok_or_else(|| format!("unknown mode {mode:?}"))?;
+        let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        state.session.toggle_voice(
+            app,
+            crate::session_ctl::VoiceLaunch {
+                brain: Arc::clone(&state.brain),
+                broker: state.broker.clone(),
+                settings,
+                mode: parsed_mode,
+                target_app,
+                drive_consent,
+            },
+        )
+    }
+
+    #[tauri::command]
     fn answer_confirm(app: AppHandle, state: State<'_, AppState>, confirm_id: String, approved: bool) -> bool {
         let resolved = state.broker.resolve(&confirm_id, approved);
         if let Some(pill) = app.get_webview_window("confirm") {
@@ -296,6 +319,7 @@ mod desktop {
                 list_windows,
                 run_task,
                 stop_task,
+                toggle_voice,
                 answer_confirm,
                 hide_hud
             ])

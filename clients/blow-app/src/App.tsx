@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { LogicalSize } from "@tauri-apps/api/dpi";
@@ -8,9 +8,13 @@ import type {
   BlowSettings,
   ConfirmPromptPayload,
   InputMode,
+  LiveActivityPayload,
+  LiveTranscriptPayload,
   MouseSpeed,
   RunningWindow,
   Snapshot,
+  VoiceMode,
+  VoiceModePayload,
 } from "./types";
 
 const MODES: { id: InputMode; label: string }[] = [
@@ -74,7 +78,10 @@ function Hud() {
   const [mode, setMode] = useState<InputMode>("dry-run");
   const [targetApp, setTargetApp] = useState("");
   const [windows, setWindows] = useState<RunningWindow[]>([]);
-  const [micActive, setMicActive] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [voiceKind, setVoiceKind] = useState<"live" | "ptt" | "none">("none");
+  const [transcript, setTranscript] = useState<LiveTranscriptPayload | null>(null);
+  const [activityNote, setActivityNote] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [status, setStatus] = useState<AppStatus>("idle");
   const [statusText, setStatusText] = useState("Starting brain…");
@@ -82,9 +89,15 @@ function Hud() {
   const [vendor, setVendor] = useState("openrouter");
   const [modelSpec, setModelSpec] = useState("openrouter:anthropic/claude-haiku-5.5");
   const [deciderSpec, setDeciderSpec] = useState("openai:gpt-6-luna");
+  const [liveProviderSpec, setLiveProviderSpec] = useState("");
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>("auto");
+  const [speakReplies, setSpeakReplies] = useState(true);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [driveConsent, setDriveConsent] = useState(false);
   const [mouseSpeed, setMouseSpeed] = useState<MouseSpeed>("balanced");
+
+  const voiceParamsRef = useRef({ mode, targetApp, driveConsent });
+  voiceParamsRef.current = { mode, targetApp, driveConsent };
 
   const syncFromSnapshot = (snap: Snapshot) => {
     setSnapshot(snap);
@@ -92,12 +105,38 @@ function Hud() {
     setStatusText(snap.status_text);
     setModelSpec(snap.settings.provider);
     setDeciderSpec(snap.settings.decider);
+    setLiveProviderSpec(snap.settings.live_provider ?? "");
+    setVoiceMode(snap.settings.voice_mode ?? "auto");
+    setSpeakReplies(snap.settings.speak_replies ?? true);
     setDriveConsent(snap.settings.drive_consent);
     setMouseSpeed(snap.settings.mouse_speed);
     const v = snap.settings.provider.split(":")[0] || "openrouter";
     setVendor(v);
     if (!snap.settings.onboarding_done) {
       setShowSettings(true);
+    }
+  };
+
+  const triggerToggleVoice = async () => {
+    const cur = voiceParamsRef.current;
+    if (cur.mode === "drive" && !cur.driveConsent) {
+      setShowSettings(true);
+      setStatus("error");
+      setStatusText("Enable Drive consent in Settings first");
+      return;
+    }
+    try {
+      const kind = await invoke<string>("toggle_voice", {
+        mode: cur.mode,
+        targetApp: cur.mode === "background" ? cur.targetApp : null,
+        driveConsent: cur.driveConsent,
+      });
+      if (kind === "live" || kind === "ptt") {
+        setVoiceKind(kind);
+      }
+    } catch (err) {
+      setStatus("error");
+      setStatusText(String(err));
     }
   };
 
@@ -117,15 +156,32 @@ function Hud() {
       listen<{ ok: boolean; message: string }>("blow://task-done", (e) => {
         setStatus(e.payload.ok ? "idle" : "error");
         setStatusText(e.payload.message);
+        setVoiceActive(false);
+        setVoiceKind("none");
+        setActivityNote(null);
+      }),
+      listen<VoiceModePayload>("blow://voice-mode", (e) => {
+        setVoiceActive(e.payload.active);
+        setVoiceKind(e.payload.kind);
+        if (!e.payload.active) {
+          setActivityNote(null);
+        }
+      }),
+      listen<LiveTranscriptPayload>("blow://live-transcript", (e) => {
+        setTranscript(e.payload);
+      }),
+      listen<LiveActivityPayload>("blow://live-activity", (e) => {
+        if (e.payload.interrupted) {
+          setActivityNote("Interrupted");
+        } else if (e.payload.active) {
+          setActivityNote(e.payload.who === "user" ? "You are speaking" : "Blow is speaking");
+        } else {
+          setActivityNote(null);
+        }
       }),
       listen("blow://open-settings", () => setShowSettings(true)),
       listen("blow://toggle-mic", () => {
-        setMicActive((prev) => {
-          const next = !prev;
-          setStatus(next ? "listening" : "idle");
-          setStatusText(next ? "Voice placeholder active (WASAPI in Milestone 4)" : "Ready");
-          return next;
-        });
+        void triggerToggleVoice();
       }),
     ];
     return () => {
@@ -135,9 +191,10 @@ function Hud() {
 
   useEffect(() => {
     const win = getCurrentWebviewWindow();
-    const height = showSettings ? 440 : 118;
+    const hasTranscript = Boolean(transcript?.text) && !showSettings;
+    const height = showSettings ? 520 : hasTranscript ? 148 : 118;
     void win.setSize(new LogicalSize(740, height));
-  }, [showSettings]);
+  }, [showSettings, transcript?.text]);
 
   const currentPreset = useMemo(
     () => snapshot?.providers.find((p) => p.vendor === vendor),
@@ -176,12 +233,17 @@ function Hud() {
 
   const handleStop = async () => {
     await invoke("stop_task");
+    setVoiceActive(false);
+    setActivityNote(null);
   };
 
   const handleSaveSettings = async () => {
     const next: BlowSettings = {
       provider: modelSpec,
       decider: deciderSpec,
+      live_provider: liveProviderSpec,
+      voice_mode: voiceMode,
+      speak_replies: speakReplies,
       drive_consent: driveConsent,
       mouse_speed: mouseSpeed,
       onboarding_done: true,
@@ -202,6 +264,12 @@ function Hud() {
     void getCurrentWebviewWindow().startDragging();
   };
 
+  const micLabel = voiceActive
+    ? voiceKind === "live"
+      ? "Live On"
+      : "Send PTT"
+    : "Mic";
+
   return (
     <div className="hud-shell">
       <div className="hud-card">
@@ -216,7 +284,7 @@ function Hud() {
             placeholder="Ask Blow to do something… (Ctrl+Space to toggle)"
             onKeyDown={(e) => {
               if (e.key === "Escape") {
-                if (status === "acting") {
+                if (status === "acting" || status === "listening") {
                   void handleStop();
                 } else {
                   void invoke("hide_hud");
@@ -226,16 +294,11 @@ function Hud() {
           />
           <button
             type="button"
-            className={`icon-btn ${micActive ? "active" : ""}`}
-            onClick={() => {
-              const next = !micActive;
-              setMicActive(next);
-              setStatus(next ? "listening" : "idle");
-              setStatusText(next ? "Voice placeholder active (WASAPI in Milestone 4)" : "Ready");
-            }}
-            title="Toggle Voice (Ctrl+D)"
+            className={`icon-btn ${voiceActive ? "active" : ""}`}
+            onClick={() => void triggerToggleVoice()}
+            title="Toggle Live Voice / Push-to-Talk (Ctrl+D)"
           >
-            Mic <span className="kbd">Ctrl+D</span>
+            {micLabel} <span className="kbd">Ctrl+D</span>
           </button>
           <button type="submit" className="run-btn">
             Run
@@ -288,9 +351,17 @@ function Hud() {
           </div>
           <div className="status-line" title={statusText}>
             <span className={`dot ${status}`} />
-            <span>{statusText}</span>
+            <span>{activityNote ? `${activityNote} · ${statusText}` : statusText}</span>
           </div>
         </div>
+
+        {transcript?.text && !showSettings && (
+          <div className="hud-bar" style={{ paddingTop: 2, opacity: transcript.final === false ? 0.72 : 1 }}>
+            <span style={{ fontSize: 12, color: "#cbd5e1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <strong>{transcript.role === "user" ? "You:" : "Blow:"}</strong> {transcript.text}
+            </span>
+          </div>
+        )}
 
         {showSettings && (
           <div className="settings-panel">
@@ -329,7 +400,32 @@ function Hud() {
                   <option value="fast">Fast</option>
                 </select>
               </div>
+              <div className="field">
+                <label>Voice Mode (Ctrl+D)</label>
+                <select value={voiceMode} onChange={(e) => setVoiceMode(e.target.value as VoiceMode)}>
+                  <option value="auto">Auto (Live when configured, else PTT)</option>
+                  <option value="live">Live Full-Duplex</option>
+                  <option value="push-to-talk">Push-to-Talk (STT)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Live Provider Spec (optional)</label>
+                <input
+                  value={liveProviderSpec}
+                  onChange={(e) => setLiveProviderSpec(e.target.value)}
+                  placeholder="gemini-live:gemini-live-1 or openai-realtime:gpt-realtime-2.1"
+                />
+              </div>
             </div>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 6, color: "#e2e8f0", fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={speakReplies}
+                onChange={(e) => setSpeakReplies(e.target.checked)}
+              />
+              Speak Live replies aloud (interrupts immediately on barge-in, Stop, or Esc twice)
+            </label>
 
             {currentPreset?.needs_key && (
               <div className="field">

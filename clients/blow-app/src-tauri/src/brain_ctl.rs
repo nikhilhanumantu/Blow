@@ -9,7 +9,7 @@ use freefall_client_core::protocol::DEFAULT_BRAIN_URL;
 use freefall_windows::brain::{self, START_WAIT, StartedBrain};
 
 use crate::creds;
-use crate::state::BlowSettings;
+use crate::state::{BlowSettings, resolved_live_provider};
 
 pub struct BrainHandle {
     pub url: String,
@@ -86,6 +86,9 @@ fn configured_command(python: &Path, addr: SocketAddr, token: &str, settings: &B
     let mut cmd = brain::command(python, addr, token);
     cmd.env("FREEFALL_PROVIDER", &settings.provider);
     cmd.env("FREEFALL_DECIDER", &settings.decider);
+    if let Some(live) = resolved_live_provider(settings) {
+        cmd.env("FREEFALL_LIVE_PROVIDER", live);
+    }
     for (env_var, secret) in creds::brain_env_keys() {
         cmd.env(env_var, secret);
     }

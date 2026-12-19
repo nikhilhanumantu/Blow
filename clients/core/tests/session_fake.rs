@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::{AxAction, Input};
+use freefall_client_core::backend::{Audio, AxAction, Input};
 use freefall_client_core::fakes::{self, FakeHandles};
 use freefall_client_core::media;
 use freefall_client_core::plan::PlannedEvent;
@@ -259,6 +259,167 @@ fn blow_windows_drive_session_sends_windows_platform_and_consent() {
     assert_eq!(create["platform"], json!("windows"));
     assert_eq!(create["mode"], json!("drive"));
     assert_eq!(create["drive_consent"], json!(true));
+    assert_eq!(create["capabilities"], json!(["ax.query"]));
+}
+
+#[derive(Default)]
+struct FakeAudioState {
+    capturing: bool,
+    stop_calls: usize,
+    input_queue: Vec<u8>,
+    played: Vec<u8>,
+    flushes: usize,
+}
+
+struct FakeAudio(std::sync::Arc<std::sync::Mutex<FakeAudioState>>, bool);
+
+impl Audio for FakeAudio {
+    fn start_capture(&mut self) -> Result<(), String> {
+        self.0.lock().unwrap().capturing = true;
+        Ok(())
+    }
+    fn stop_capture(&mut self) {
+        let mut s = self.0.lock().unwrap();
+        s.capturing = false;
+        s.stop_calls += 1;
+    }
+    fn take_input(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.lock().unwrap().input_queue)
+    }
+    fn play_output(&mut self, pcm16: &[u8]) -> Result<(), String> {
+        self.0.lock().unwrap().played.extend_from_slice(pcm16);
+        Ok(())
+    }
+    fn flush_output(&mut self) {
+        let mut s = self.0.lock().unwrap();
+        s.played.clear();
+        s.flushes += 1;
+    }
+    fn can_play(&self) -> bool {
+        self.1
+    }
+}
+
+#[test]
+fn audio_session_advertises_live_and_flushes_on_barge_in_and_esc() {
+    use std::sync::{Arc, Mutex};
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("blow-windows/0.1");
+    cfg.mode = Mode::DryRun;
+    let audio_state = Arc::new(Mutex::new(FakeAudioState::default()));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.set_audio(Box::new(FakeAudio(Arc::clone(&audio_state), true)));
+
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_live", "brain": "freefall/0.3"}));
+    c.start(Duration::from_secs(1)).unwrap();
+
+    let create = brain.expect("session.create");
+    assert_eq!(create["capabilities"], json!(["ax.query", "live", "voice.out"]));
+
+    // Start Live mode and stream mic audio.
+    c.start_live(Some("gemini-live:gemini-live-1".into()), true).unwrap();
+    assert_eq!(
+        brain.expect("live.start"),
+        json!({"provider": "gemini-live:gemini-live-1", "speak": true})
+    );
+    assert!(audio_state.lock().unwrap().capturing);
+
+    audio_state
+        .lock()
+        .unwrap()
+        .input_queue
+        .extend_from_slice(&[1, 0, 2, 0, 3, 0]);
+    assert_eq!(c.pump_audio().unwrap(), 6);
+    let bin = match brain.0.recv(T).unwrap().expect("audio frame") {
+        Incoming::Binary(b) => b,
+        other => panic!("expected binary audio_in, got {other:?}"),
+    };
+    let (kind, _ts, seq, payload) = media::decode(&bin).unwrap();
+    assert_eq!(kind, media::MediaKind::AudioIn);
+    assert_eq!(seq, 1);
+    assert_eq!(payload, &[1, 0, 2, 0, 3, 0]);
+
+    // Receive live.state + VoiceOut + transcript.
+    brain.say(
+        "live.state",
+        json!({"on": true, "provider": "gemini-live:gemini-live-1", "fps": 1.0, "audio_rate": 24000}),
+    );
+    c.pump(T).unwrap();
+    assert!(c.is_live());
+
+    let voice_frame = media::encode(media::MediaKind::VoiceOut, 1.0, 1, &[9, 0, 10, 0]);
+    brain.0.send_binary(voice_frame).unwrap();
+    assert!(c.pump(T).unwrap().is_none());
+    assert_eq!(audio_state.lock().unwrap().played, vec![9, 0, 10, 0]);
+
+    brain.say(
+        "live.transcript",
+        json!({"role": "agent", "text": "Opening Notepad", "final": true}),
+    );
+    c.pump(T).unwrap();
+    assert_eq!(c.transcripts.len(), 1);
+    assert_eq!(c.transcripts[0].text, "Opening Notepad");
+
+    // Barge-in immediately flushes playback buffer.
+    brain.say(
+        "live.activity",
+        json!({"who": "user", "active": true, "interrupted": true}),
+    );
+    c.pump(T).unwrap();
+    assert!(audio_state.lock().unwrap().played.is_empty());
+    assert!(audio_state.lock().unwrap().flushes >= 1);
+
+    // Queue more audio, then Esc twice stops capture and flushes playback.
+    let voice_frame2 = media::encode(media::MediaKind::VoiceOut, 2.0, 2, &[7, 0, 8, 0]);
+    brain.0.send_binary(voice_frame2).unwrap();
+    c.pump(T).unwrap();
+    assert_eq!(audio_state.lock().unwrap().played, vec![7, 0, 8, 0]);
+
+    let esc = |t| UserEvent {
+        kind: UserEventKind::KeyDown { escape: true },
+        tag: 0,
+        t,
+    };
+    let _ = c.on_user_event(esc(1.0)).unwrap();
+    assert_eq!(c.on_user_event(esc(1.1)).unwrap(), Decision::KillAll);
+    assert!(!audio_state.lock().unwrap().capturing);
+    assert!(audio_state.lock().unwrap().played.is_empty());
+    assert!(!c.is_live());
+    assert!(!c.is_capturing_audio());
+}
+
+#[test]
+fn ptt_streams_audio_in_and_emits_empty_input_audio_end() {
+    use std::sync::{Arc, Mutex};
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _h) = fakes::backends(None);
+    let audio_state = Arc::new(Mutex::new(FakeAudioState::default()));
+    let mut c = Client::new(ClientConfig::new("blow-windows/0.1"), client_end, backends);
+    c.set_audio(Box::new(FakeAudio(Arc::clone(&audio_state), false)));
+
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_ptt", "brain": "freefall/0.3"}));
+    c.start(Duration::from_secs(1)).unwrap();
+
+    // Mic-only backend advertises `live` without `voice.out`.
+    let create = brain.expect("session.create");
+    assert_eq!(create["capabilities"], json!(["ax.query", "live"]));
+
+    c.start_ptt().unwrap();
+    audio_state.lock().unwrap().input_queue.extend_from_slice(&[5, 0, 6, 0]);
+    c.end_ptt().unwrap();
+
+    let bin = match brain.0.recv(T).unwrap().expect("audio frame") {
+        Incoming::Binary(b) => b,
+        other => panic!("expected binary audio_in, got {other:?}"),
+    };
+    let (kind, _ts, _seq, payload) = media::decode(&bin).unwrap();
+    assert_eq!(kind, media::MediaKind::AudioIn);
+    assert_eq!(payload, &[5, 0, 6, 0]);
+    assert_eq!(brain.expect("input.audio.end"), json!({}));
+    assert!(!audio_state.lock().unwrap().capturing);
 }
 
 #[test]

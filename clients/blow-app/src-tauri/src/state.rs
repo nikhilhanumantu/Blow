@@ -37,6 +37,60 @@ pub enum MouseSpeed {
     Fast,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum VoiceMode {
+    /// Use Live full-duplex voice when a Live provider is configured, and
+    /// automatically fall back to Push-to-Talk STT for standard planners.
+    #[default]
+    Auto,
+    /// Always use Live full-duplex voice (Gemini Live / OpenAI Realtime).
+    Live,
+    /// Always use Push-to-Talk STT (`audio_in` + `input.audio.end`).
+    PushToTalk,
+}
+
+pub fn is_live_spec(spec: &str) -> bool {
+    let trimmed = spec.trim();
+    trimmed.starts_with("gemini-live:")
+        || trimmed.starts_with("openai-realtime:")
+        || trimmed.starts_with("qwen-realtime:")
+}
+
+/// Returns the Live provider spec to use for `Ctrl+D`, or `None` when
+/// `Ctrl+D` should fall back to Push-to-Talk STT.
+pub fn resolved_live_provider(settings: &BlowSettings) -> Option<String> {
+    match settings.voice_mode {
+        VoiceMode::PushToTalk => None,
+        VoiceMode::Auto => {
+            let live = settings.live_provider.trim();
+            if !live.is_empty() {
+                Some(live.to_string())
+            } else if is_live_spec(&settings.provider) {
+                Some(settings.provider.trim().to_string())
+            } else {
+                None
+            }
+        }
+        VoiceMode::Live => {
+            let live = settings.live_provider.trim();
+            if !live.is_empty() {
+                Some(live.to_string())
+            } else if is_live_spec(&settings.provider) {
+                Some(settings.provider.trim().to_string())
+            } else if settings.provider.trim().starts_with("openai:") {
+                Some("openai-realtime:gpt-realtime-2.1".to_string())
+            } else {
+                Some("gemini-live:gemini-live-1".to_string())
+            }
+        }
+    }
+}
+
+fn default_speak_replies() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProviderPreset {
     pub vendor: &'static str,
@@ -102,6 +156,10 @@ pub fn provider_preset(vendor: &str) -> Option<&'static ProviderPreset> {
 pub struct BlowSettings {
     pub provider: String,
     pub decider: String,
+    pub live_provider: String,
+    pub voice_mode: VoiceMode,
+    #[serde(default = "default_speak_replies")]
+    pub speak_replies: bool,
     pub drive_consent: bool,
     pub mouse_speed: MouseSpeed,
     pub onboarding_done: bool,
@@ -112,6 +170,9 @@ impl Default for BlowSettings {
         Self {
             provider: "openrouter:anthropic/claude-haiku-5.5".into(),
             decider: "openai:gpt-6-luna".into(),
+            live_provider: String::new(),
+            voice_mode: VoiceMode::Auto,
+            speak_replies: true,
             drive_consent: false,
             mouse_speed: MouseSpeed::Balanced,
             onboarding_done: false,
@@ -250,6 +311,9 @@ mod tests {
         let s = BlowSettings {
             provider: "openai:gpt-6-luna".into(),
             decider: "openai:gpt-6-luna".into(),
+            live_provider: "openai-realtime:gpt-realtime-2.1".into(),
+            voice_mode: VoiceMode::Auto,
+            speak_replies: true,
             drive_consent: true,
             mouse_speed: MouseSpeed::Fast,
             onboarding_done: true,
@@ -260,6 +324,32 @@ mod tests {
         assert!(!raw.contains("API_KEY"));
         assert_eq!(load_settings_from(&path), s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn voice_mode_defaults_to_live_when_configured_and_falls_back_to_ptt() {
+        let mut s = BlowSettings::default();
+        // Auto + standard planner model -> Push-to-Talk fallback.
+        assert_eq!(resolved_live_provider(&s), None);
+
+        // Auto + explicit live provider -> Live full-duplex.
+        s.live_provider = "gemini-live:gemini-live-1".into();
+        assert_eq!(resolved_live_provider(&s).as_deref(), Some("gemini-live:gemini-live-1"));
+
+        // Explicit Push-to-Talk overrides live_provider.
+        s.voice_mode = VoiceMode::PushToTalk;
+        assert_eq!(resolved_live_provider(&s), None);
+
+        // Explicit Live with empty live_provider picks matching realtime backend.
+        s.voice_mode = VoiceMode::Live;
+        s.live_provider.clear();
+        s.provider = "openai:gpt-6-luna".into();
+        assert_eq!(
+            resolved_live_provider(&s).as_deref(),
+            Some("openai-realtime:gpt-realtime-2.1")
+        );
+        s.provider = "gemini:gemini-3.1-flash-lite".into();
+        assert_eq!(resolved_live_provider(&s).as_deref(), Some("gemini-live:gemini-live-1"));
     }
 
     #[test]

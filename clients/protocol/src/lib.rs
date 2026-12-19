@@ -8,6 +8,7 @@
 //! every field of every client-to-brain payload.
 
 pub mod brain;
+pub use brain::{LiveActivity, LiveStart, LiveState, LiveTranscript, Speaker};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -96,8 +97,12 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::AX_QUERY,
 ];
 
-/// Capabilities this skeleton implements. `live` and `voice.out` come later.
+/// Base capabilities every client implements. Audio-capable clients append
+/// [`LIVE_CAPABILITIES`] dynamically when an audio backend is attached.
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
+
+/// Capabilities advertised only when a real audio backend is attached.
+pub const LIVE_CAPABILITIES: [&str; 2] = ["live", "voice.out"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -441,6 +446,9 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    LiveState(LiveState),
+    LiveTranscript(LiveTranscript),
+    LiveActivity(LiveActivity),
     Other(String),
 }
 
@@ -469,6 +477,9 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
+            ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })
@@ -529,5 +540,39 @@ mod tests {
             BrainEvent::parse(r#"{"type":"clock.report","data":{"cmd_id":"c"}}"#).unwrap(),
             BrainEvent::Other("clock.report".into())
         );
+    }
+
+    #[test]
+    fn parses_live_events() {
+        let state = r#"{"type":"live.state","id":"e1","session":"s","ts":1,"data":{"on":true,"provider":"gemini-live:gemini-live-1","fps":1.0,"audio_rate":24000}}"#;
+        assert_eq!(
+            BrainEvent::parse(state).unwrap(),
+            BrainEvent::LiveState(LiveState {
+                on: true,
+                provider: Some("gemini-live:gemini-live-1".into()),
+                fps: Some(1.0),
+                audio_rate: Some(24000),
+                error: None,
+            })
+        );
+        let tr = r#"{"type":"live.transcript","id":"e2","session":"s","ts":2,"data":{"role":"agent","text":"hi","final":true}}"#;
+        assert_eq!(
+            BrainEvent::parse(tr).unwrap(),
+            BrainEvent::LiveTranscript(LiveTranscript {
+                role: Speaker::Agent,
+                text: "hi".into(),
+                is_final: Some(true),
+            })
+        );
+        let act = r#"{"type":"live.activity","id":"e3","session":"s","ts":3,"data":{"who":"user","active":true,"interrupted":true}}"#;
+        assert_eq!(
+            BrainEvent::parse(act).unwrap(),
+            BrainEvent::LiveActivity(LiveActivity {
+                who: Speaker::User,
+                active: true,
+                interrupted: Some(true),
+            })
+        );
+        assert_eq!(LIVE_CAPABILITIES, ["live", "voice.out"]);
     }
 }

@@ -2,14 +2,37 @@ export type AppStatus = "idle" | "listening" | "acting" | "error";
 
 export type MouseSpeed = "deliberate" | "balanced" | "fast";
 
+export type VoiceMode = "auto" | "live" | "push-to-talk";
+
 export type InputMode = "dry-run" | "background" | "drive" | "guide";
 
 export interface BlowSettings {
   provider: string;
   decider: string;
+  live_provider: string;
+  voice_mode: VoiceMode;
+  speak_replies: boolean;
   drive_consent: boolean;
   mouse_speed: MouseSpeed;
   onboarding_done: boolean;
+}
+
+export interface LiveTranscriptPayload {
+  role: "user" | "agent";
+  text: string;
+  final?: boolean | null;
+}
+
+export interface LiveActivityPayload {
+  who: "user" | "agent";
+  active: boolean;
+  interrupted?: boolean | null;
+}
+
+export interface VoiceModePayload {
+  active: boolean;
+  kind: "live" | "ptt" | "none";
+  provider?: string | null;
 }
 
 export interface ProviderKeyStatus {

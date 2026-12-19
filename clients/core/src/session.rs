@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends};
+use crate::backend::{Audio, AxAction, Backends};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
@@ -87,6 +87,8 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
+/// 200 ms of 24 kHz mono PCM16 LE per binary audio_in frame (or less on drain).
+const MAX_AUDIO_CHUNK_BYTES: usize = 9_600;
 
 const POINTER_REFUSAL_HINT: &str =
     "Background pointer input refused. Check that the requested point is inside the target window and unobstructed.";
@@ -149,6 +151,14 @@ pub struct Client<T: Transport> {
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
+    /// Optional real-time audio backend (WASAPI in `blow-app`).
+    audio: Option<Box<dyn Audio>>,
+    audio_seq: u32,
+    capturing_audio: bool,
+    live_active: bool,
+    pub live_state: Option<LiveState>,
+    pub transcripts: Vec<LiveTranscript>,
+    pub live_activities: Vec<LiveActivity>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
 }
@@ -179,8 +189,123 @@ impl<T: Transport> Client<T> {
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
+            audio: None,
+            audio_seq: 0,
+            capturing_audio: false,
+            live_active: false,
+            live_state: None,
+            transcripts: Vec::new(),
+            live_activities: Vec::new(),
             refusals: Vec::new(),
         }
+    }
+
+    /// Attach a real-time audio backend before calling [`Client::start`] so
+    /// `"live"` and `"voice.out"` are advertised dynamically.
+    pub fn set_audio(&mut self, audio: Box<dyn Audio>) {
+        self.audio = Some(audio);
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.audio.is_some()
+    }
+
+    pub fn is_capturing_audio(&self) -> bool {
+        self.capturing_audio
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.live_active
+    }
+
+    /// Immediately flush any queued agent voice playback (barge-in, Stop, Esc).
+    pub fn flush_audio_output(&mut self) {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.flush_output();
+        }
+    }
+
+    /// Start full-duplex Live mode: begins microphone capture and emits `live.start`.
+    pub fn start_live(&mut self, provider: Option<String>, speak: bool) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or_else(|| "no audio backend attached for Live mode".to_string())?;
+        audio.start_capture()?;
+        self.capturing_audio = true;
+        if let Err(err) = self.send(
+            ev::LIVE_START,
+            &LiveStart {
+                provider,
+                speak: Some(speak),
+            },
+        ) {
+            if let Some(a) = self.audio.as_mut() {
+                a.stop_capture();
+            }
+            self.capturing_audio = false;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Stop full-duplex Live mode: stops capture, flushes playback, and emits `live.stop`.
+    pub fn stop_live(&mut self) -> Result<(), String> {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.stop_capture();
+            audio.flush_output();
+        }
+        self.capturing_audio = false;
+        self.live_active = false;
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    /// Start Push-to-Talk microphone capture (24 kHz mono PCM16 LE).
+    pub fn start_ptt(&mut self) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or_else(|| "no audio backend attached for Push-to-Talk".to_string())?;
+        audio.start_capture()?;
+        self.capturing_audio = true;
+        Ok(())
+    }
+
+    /// Drain remaining Push-to-Talk samples, stop capture, and emit `input.audio.end`.
+    pub fn end_ptt(&mut self) -> Result<(), String> {
+        let _ = self.pump_audio();
+        if let Some(audio) = self.audio.as_mut() {
+            audio.stop_capture();
+        }
+        self.capturing_audio = false;
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    /// Drain newly captured microphone PCM16 bytes and send them as binary
+    /// `MediaKind::AudioIn` frames. Returns the number of PCM bytes sent.
+    pub fn pump_audio(&mut self) -> Result<usize, String> {
+        if !self.capturing_audio || self.stopped {
+            return Ok(0);
+        }
+        let Some(audio) = self.audio.as_mut() else {
+            return Ok(0);
+        };
+        let mut pcm = audio.take_input();
+        if pcm.len() < 2 {
+            return Ok(0);
+        }
+        // Always send whole 16-bit samples (`len % 2 == 0`).
+        if pcm.len() % 2 != 0 {
+            pcm.pop();
+        }
+        let mut sent = 0usize;
+        for chunk in pcm.chunks(MAX_AUDIO_CHUNK_BYTES) {
+            self.audio_seq = self.audio_seq.wrapping_add(1);
+            let frame = media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, chunk);
+            self.t.send_binary(frame)?;
+            sent += chunk.len();
+        }
+        Ok(sent)
     }
 
     pub fn now(&self) -> f64 {
@@ -214,6 +339,12 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if let Some(audio) = self.audio.as_ref() {
+            capabilities.push(LIVE_CAPABILITIES[0].to_string()); // "live"
+            if audio.can_play() {
+                capabilities.push(LIVE_CAPABILITIES[1].to_string()); // "voice.out"
+            }
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -398,7 +529,16 @@ impl<T: Transport> Client<T> {
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
-            Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            Some(Incoming::Binary(bytes)) => {
+                if !self.stopped
+                    && let Ok((MediaKind::VoiceOut, _ts, _seq, payload)) = media::decode(&bytes)
+                    && let Some(audio) = self.audio.as_mut()
+                    && let Err(e) = audio.play_output(payload)
+                {
+                    self.log.push(format!("audio playback failed: {e}"));
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err(closed(self.t.close_reason())),
             Some(Incoming::Text(t)) => t,
         };
@@ -417,6 +557,9 @@ impl<T: Transport> Client<T> {
                     self.queue.clear();
                     self.wake = None;
                     self.release_input();
+                }
+                if l.label == "Paused" {
+                    self.flush_audio_output();
                 }
                 self.labels.push(l.label.clone());
             }
@@ -459,6 +602,23 @@ impl<T: Transport> Client<T> {
                         frame,
                     },
                 )?;
+            }
+            BrainEvent::LiveState(s) => {
+                self.live_active = s.on;
+                if !s.on {
+                    self.flush_audio_output();
+                }
+                self.live_state = Some(s.clone());
+            }
+            BrainEvent::LiveTranscript(t) => {
+                self.transcripts.push(t.clone());
+            }
+            BrainEvent::LiveActivity(a) => {
+                // Flush queued agent voice immediately on barge-in or user speech.
+                if a.interrupted == Some(true) || (a.who == Speaker::User && a.active) {
+                    self.flush_audio_output();
+                }
+                self.live_activities.push(a.clone());
             }
             BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
         }
@@ -729,9 +889,18 @@ impl<T: Transport> Client<T> {
         let d = self.arbiter.observe(e, busy);
         let scope = match d {
             Decision::Ignore => return Ok(d),
-            Decision::Interrupt => NackScope::UserInput,
+            Decision::Interrupt => {
+                self.flush_audio_output();
+                NackScope::UserInput
+            }
             Decision::KillAll => {
                 self.stopped = true;
+                self.live_active = false;
+                self.capturing_audio = false;
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.stop_capture();
+                    audio.flush_output();
+                }
                 NackScope::Escape
             }
         };
@@ -779,9 +948,13 @@ impl<T: Transport> Client<T> {
     }
 }
 
-/// Exit, an error or a panic: never leave a key or button down.
+/// Exit, an error or a panic: never leave a key, button, or live mic open.
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.stop_capture();
+            audio.flush_output();
+        }
         let _ = self.release_input();
     }
 }

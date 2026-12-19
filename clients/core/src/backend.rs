@@ -83,6 +83,29 @@ pub trait Input {
     }
 }
 
+/// Sample rate required by `protocol/freefall-protocol.v1.json` for `audio_in`
+/// and `voice_out` binary frames (mono PCM16 little-endian).
+pub const AUDIO_SAMPLE_RATE: u32 = 24_000;
+
+/// Optional real-time audio seam (24 kHz mono PCM16 little-endian).
+/// Only clients that attach this backend advertise `"live"` and `"voice.out"`.
+pub trait Audio: Send {
+    /// Begin microphone capture if not already running.
+    fn start_capture(&mut self) -> Result<(), String>;
+    /// Stop microphone capture and release the hardware stream.
+    fn stop_capture(&mut self);
+    /// Drain newly captured 24 kHz mono PCM16 LE bytes since the last call.
+    fn take_input(&mut self) -> Vec<u8>;
+    /// Queue 24 kHz mono PCM16 LE agent voice bytes for speaker playback.
+    fn play_output(&mut self, pcm16: &[u8]) -> Result<(), String>;
+    /// Immediately flush any queued/playing agent voice (barge-in, Stop, Esc twice).
+    fn flush_output(&mut self);
+    /// Whether this backend can play spoken agent replies (`voice.out`).
+    fn can_play(&self) -> bool {
+        true
+    }
+}
+
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
 pub struct Backends {
     pub capture: Box<dyn Capture>,
