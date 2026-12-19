@@ -1,0 +1,59 @@
+<!--
+  Blow for Windows: the Blow desktop app (blow-app.exe), the CLI client
+  (blow.exe), and the bundled Python brain (python.org's signed embeddable
+  CPython with pinned hash-locked dependencies). WiX Toolset 5 + UI extension.
+  Uses a brand-new UpgradeCode GUID so Blow installs side-by-side cleanly
+  without conflicting with Freefall.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+      Name="Blow"
+      Manufacturer="Blow"
+      Version="$(var.Version)"
+      UpgradeCode="7A94E2C1-5F38-4D19-B862-C0E1F4A73D95"
+      Scope="perMachine"
+      Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Blow is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/nikhilhanumantu/Blow" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/nikhilhanumantu/Blow/issues" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Blow" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="Staged" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="B41E8D90-3A27-4C62-8F15-6E02D9A84C31">
+      <Environment Id="BlowPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
+    </Component>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuEntry" Guid="D83F4C12-9B61-4E75-A203-1F58B7C92E44">
+        <Shortcut Id="BlowStart"
+                  Name="Blow"
+                  Description="Launch Blow — Autonomous AI Agent for Windows"
+                  Target="[INSTALLFOLDER]blow.cmd"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Blow" Name="StartMenuEntry" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Blow" Level="1">
+      <ComponentGroupRef Id="Staged" />
+      <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="StartMenuEntry" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
+                 Value="Blow is installed in [INSTALLFOLDER]. Launch it from the Start menu: Blow."
+                 After="CostFinalize"
+                 Sequence="ui" />
+  </Package>
+</Wix>

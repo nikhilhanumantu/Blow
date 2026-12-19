@@ -10,6 +10,7 @@ use freefall_client_core::safety::{ConfirmPolicy, UserEvent, UserEventKind};
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 use freefall_windows::audio::{PlaybackQueue, WasapiAudio};
+use freefall_windows::overlay::WinOverlay;
 use freefall_windows::win;
 use freefall_windows::{CLIENT_NAME, disclosure};
 use tauri::{AppHandle, Emitter, Manager};
@@ -344,6 +345,12 @@ fn run_session_thread(
     let transport = WsTransport::connect(&url, Duration::from_secs(5))?;
     let mut client = Client::new(cfg, transport, backends);
     client.set_audio(Box::new(audio));
+    match WinOverlay::new() {
+        Ok(overlay) => client.set_overlay(Box::new(overlay)),
+        Err(e) => {
+            let _ = app.emit("blow://log", format!("overlay disabled: {e}"));
+        }
+    }
 
     let stop_check = Arc::clone(stop_flag);
     let mut synthetic_stop_sent = false;
@@ -545,6 +552,7 @@ fn run_session_thread(
     };
 
     playback_handle.flush();
+    client.clear_overlay();
     if client.is_live() {
         let _ = client.stop_live();
     }

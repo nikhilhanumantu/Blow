@@ -1,6 +1,7 @@
 //! The OS seams. Each client implements these for its platform; `fakes`
 //! implements them for tests on any OS.
 
+use crate::draw::DrawCommand;
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -48,6 +49,28 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// Bounding rects (`[x, y, w, h]` in frame pixels) of password fields in
+    /// the current target window, used to block drawing over secrets.
+    fn password_rects(&mut self, _target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Vec<[i64; 4]> {
+        Vec::new()
+    }
+}
+
+/// Optional click-through screen overlay backend (`draw`, `draw.visible`).
+/// Only clients that attach this backend advertise `"draw"`.
+pub trait Overlay: Send {
+    /// Render or erase a parsed draw command mapped from `frame` pixels to `region`.
+    fn apply(&mut self, cmd: &DrawCommand, region: [f64; 4], frame: [u32; 2]) -> Result<(), String>;
+    /// Clear all drawings on screen (single Esc, Stop, double-Esc, session end).
+    fn clear(&mut self);
+    /// Whether any drawings are currently visible on screen.
+    fn has_drawings(&self) -> bool {
+        false
+    }
+    /// Whether drawings appear inside screen captures (`draw.visible`).
+    fn visible_in_capture(&self) -> bool {
+        false
+    }
 }
 
 pub trait Input {

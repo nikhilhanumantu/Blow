@@ -388,9 +388,12 @@ impl Capture for WinCapture {
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let Some(keep) = &plan.keep else {
-            // Full screen: the monitor, cropped to the plan's region.
+            // Full screen: the monitor, cropped to the plan's region, with
+            // password fields painted solid black before JPEG encoding.
             let (img, rect) = self.monitor_stream(display)?;
-            let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let pw = super::ax::scan_password_rects(None);
+            frame::mask_rects(&mut img, [plan.region[0], plan.region[1]], &pw);
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
@@ -441,7 +444,9 @@ impl Capture for WinCapture {
                 keep: *part,
             })
             .collect();
-        let img = frame::composite(plan.region, &layers);
+        let mut img = frame::composite(plan.region, &layers);
+        let pw = super::ax::scan_password_rects(Some(target));
+        frame::mask_rects(&mut img, [plan.region[0], plan.region[1]], &pw);
         self.encode(img, Some(target))
     }
 }

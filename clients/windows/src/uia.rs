@@ -309,6 +309,23 @@ pub fn plan_act(e: &UiaElement, action: &AxAction, current: Option<&str>, backgr
     })
 }
 
+pub fn password_rects(roots: &[UiaElement]) -> Vec<[i64; 4]> {
+    let mut out = Vec::new();
+    fn walk(e: &UiaElement, out: &mut Vec<[i64; 4]>) {
+        if e.is_password && e.rect[2] > 0 && e.rect[3] > 0 {
+            out.push(e.rect);
+            return; // never descend into password field children
+        }
+        for c in &e.children {
+            walk(c, out);
+        }
+    }
+    for r in roots {
+        walk(r, &mut out);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,5 +636,35 @@ mod tests {
         ));
         // Drive mode (background=false) keeps Focus.
         assert_eq!(plan_act(&button, &AxAction::Focus, None, false).unwrap(), UiaAct::Focus);
+    }
+
+    #[test]
+    fn password_rects_collects_only_non_empty_secret_bounds() {
+        let tree = vec![UiaElement {
+            control_type: control::WINDOW,
+            rect: [0, 0, 400, 300],
+            children: vec![
+                UiaElement {
+                    control_type: control::EDIT,
+                    is_password: false,
+                    rect: [10, 10, 100, 24],
+                    ..Default::default()
+                },
+                UiaElement {
+                    control_type: control::EDIT,
+                    is_password: true,
+                    rect: [10, 50, 120, 24],
+                    ..Default::default()
+                },
+                UiaElement {
+                    control_type: control::EDIT,
+                    is_password: true,
+                    rect: [10, 90, 0, 24],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }];
+        assert_eq!(password_rects(&tree), vec![[10, 50, 120, 24]]);
     }
 }

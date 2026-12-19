@@ -3,7 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::{Audio, AxAction, Input};
+use freefall_client_core::backend::{Audio, AxAction, Input, Overlay};
+use freefall_client_core::draw::DrawCommand;
 use freefall_client_core::fakes::{self, FakeHandles};
 use freefall_client_core::media;
 use freefall_client_core::plan::PlannedEvent;
@@ -420,6 +421,75 @@ fn ptt_streams_audio_in_and_emits_empty_input_audio_end() {
     assert_eq!(payload, &[5, 0, 6, 0]);
     assert_eq!(brain.expect("input.audio.end"), json!({}));
     assert!(!audio_state.lock().unwrap().capturing);
+}
+
+#[derive(Default)]
+struct FakeOverlayState {
+    items: Vec<DrawCommand>,
+    cleared: usize,
+}
+
+struct FakeOverlay(std::sync::Arc<std::sync::Mutex<FakeOverlayState>>, bool);
+
+impl Overlay for FakeOverlay {
+    fn apply(&mut self, cmd: &DrawCommand, _region: [f64; 4], _frame: [u32; 2]) -> Result<(), String> {
+        self.0.lock().unwrap().items.push(cmd.clone());
+        Ok(())
+    }
+    fn clear(&mut self) {
+        let mut s = self.0.lock().unwrap();
+        s.items.clear();
+        s.cleared += 1;
+    }
+    fn has_drawings(&self) -> bool {
+        !self.0.lock().unwrap().items.is_empty()
+    }
+    fn visible_in_capture(&self) -> bool {
+        self.1
+    }
+}
+
+#[test]
+fn overlay_session_advertises_draw_clears_on_single_esc_and_aborts_on_double_esc() {
+    use std::sync::{Arc, Mutex};
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _h) = fakes::backends(None);
+    let overlay_state = Arc::new(Mutex::new(FakeOverlayState::default()));
+    let mut c = Client::new(ClientConfig::new("blow-windows/0.1"), client_end, backends);
+    c.set_overlay(Box::new(FakeOverlay(Arc::clone(&overlay_state), true)));
+
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_draw", "brain": "freefall/0.3"}));
+    c.start(Duration::from_secs(1)).unwrap();
+
+    let create = brain.expect("session.create");
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "draw.visible"]));
+
+    // Draw line acknowledged as overlay, never posts input.
+    brain.say(
+        "computer.commands",
+        json!({"cmds": [{"cmd_id": "d1", "line": r#"box 10 20 80 40 "Save" @b1 keep"#}]}),
+    );
+    c.pump(T).unwrap();
+    let res = brain.expect("computer.command.results");
+    assert_eq!(res["results"][0]["ok"], json!(true));
+    assert_eq!(res["results"][0]["observed"]["via"], json!("overlay"));
+    assert_eq!(overlay_state.lock().unwrap().items.len(), 1);
+
+    // Single Esc clears drawings and emits draw.event cleared, without aborting session.
+    let esc = |t| UserEvent {
+        kind: UserEventKind::KeyDown { escape: true },
+        tag: 0,
+        t,
+    };
+    assert_eq!(c.on_user_event(esc(1.0)).unwrap(), Decision::Ignore);
+    assert_eq!(brain.expect("draw.event"), json!({"kind": "cleared", "by": "user"}));
+    assert!(overlay_state.lock().unwrap().items.is_empty());
+    assert!(!c.stopped());
+
+    // Second Esc within window still triggers full abort.
+    assert_eq!(c.on_user_event(esc(1.1)).unwrap(), Decision::KillAll);
+    assert!(c.stopped());
 }
 
 #[test]

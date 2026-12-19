@@ -8,7 +8,9 @@
 //! every field of every client-to-brain payload.
 
 pub mod brain;
-pub use brain::{LiveActivity, LiveStart, LiveState, LiveTranscript, Speaker};
+pub use brain::{
+    DrawBy, DrawEvent, DrawKind, InkDraw, InkShape, LiveActivity, LiveStart, LiveState, LiveTranscript, Speaker,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,6 +105,9 @@ pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
 
 /// Capabilities advertised only when a real audio backend is attached.
 pub const LIVE_CAPABILITIES: [&str; 2] = ["live", "voice.out"];
+
+/// Capabilities advertised only when a screen overlay backend is attached.
+pub const DRAW_CAPABILITIES: [&str; 2] = ["draw", "draw.visible"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -446,6 +451,7 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    InkDraw(InkDraw),
     LiveState(LiveState),
     LiveTranscript(LiveTranscript),
     LiveActivity(LiveActivity),
@@ -477,6 +483,7 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::INK_DRAW => BrainEvent::InkDraw(data(&env)?),
             ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
             ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
             ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),

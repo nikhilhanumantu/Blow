@@ -284,4 +284,97 @@ impl Accessibility for WinAx {
         .map_err(err("act"))?;
         Ok(act.via())
     }
+
+    fn password_rects(&mut self, _target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Vec<[i64; 4]> {
+        uia::password_rects(&self.last)
+    }
+}
+
+/// Best-effort scan of `UIA_IsPasswordPropertyId` bounding rects in global
+/// screen pixels (`[x, y, w, h]`) so capture can black them out before JPEG
+/// encoding. Never reads any field value.
+pub fn scan_password_rects(target: Option<TargetBinding>) -> Vec<[f64; 4]> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    const SCAN_MAX_NODES: usize = 1_500;
+    const SCAN_MAX_DEPTH: usize = 32;
+
+    let hwnds: Vec<isize> = match target {
+        Some(binding) => {
+            let windows = probe::windows();
+            winlist::paint_order(&windows, binding)
+                .into_iter()
+                .map(|(h, _)| probe::owner_of(probe::hwnd(h)).1)
+                .collect()
+        }
+        None => {
+            // SAFETY: reads the current foreground HWND.
+            let fg = unsafe { GetForegroundWindow() };
+            if fg.0.is_null() {
+                Vec::new()
+            } else {
+                vec![fg.0 as isize]
+            }
+        }
+    };
+    if hwnds.is_empty() {
+        return Vec::new();
+    }
+
+    // SAFETY: COM is initialized (MTA) by win::init; only IsPassword and
+    // BoundingRectangle are cached, never ValuePattern.Value.
+    unsafe {
+        let Ok(uia): Result<IUIAutomation, _> = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else {
+            return Vec::new();
+        };
+        let Ok(cache) = uia.CreateCacheRequest() else {
+            return Vec::new();
+        };
+        if cache.AddProperty(UIA_IsPasswordPropertyId).is_err()
+            || cache.AddProperty(UIA_BoundingRectanglePropertyId).is_err()
+            || cache.SetTreeScope(TreeScope_Subtree).is_err()
+        {
+            return Vec::new();
+        }
+        if let Ok(cond) = uia.ControlViewCondition() {
+            let _ = cache.SetTreeFilter(&cond);
+        }
+
+        let mut rects = Vec::new();
+        let mut seen = 0usize;
+        let mut stack: Vec<(IUIAutomationElement, usize)> = Vec::new();
+        for hwnd in hwnds {
+            if let Ok(root) = uia.ElementFromHandleBuildCache(probe::hwnd(hwnd), &cache) {
+                stack.push((root, 0));
+            }
+        }
+        while let Some((el, depth)) = stack.pop() {
+            if seen >= SCAN_MAX_NODES {
+                break;
+            }
+            seen += 1;
+            let is_pw = el.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false);
+            if is_pw {
+                if let Ok(r) = el.CachedBoundingRectangle() {
+                    let w = (r.right - r.left) as f64;
+                    let h = (r.bottom - r.top) as f64;
+                    if w > 0.0 && h > 0.0 {
+                        rects.push([r.left as f64, r.top as f64, w, h]);
+                    }
+                }
+                continue;
+            }
+            if depth < SCAN_MAX_DEPTH
+                && let Ok(children) = el.GetCachedChildren()
+            {
+                let n = children.Length().unwrap_or(0);
+                for i in 0..n {
+                    if let Ok(child) = children.GetElement(i) {
+                        stack.push((child, depth + 1));
+                    }
+                }
+            }
+        }
+        rects
+    }
 }

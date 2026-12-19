@@ -314,3 +314,35 @@ jobs:
           python -I scripts/ci/check_msi.py tables $msi[0].FullName
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi[0].FullName
+
+  blow-msi:
+    name: blow-msi
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Rust toolchain (pinned)
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Build the Blow MSI
+        shell: pwsh
+        run: clients/windows/packaging/build-blow-msi.ps1 -HostPython python
+      - name: Install, check and remove the Blow MSI
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem clients/windows/packaging/out-blow -Filter "Blow-*-x64.msi")
+          if ($msi.Count -ne 1) { throw "expected one built Blow MSI, found $($msi.Count)" }
+          clients/windows/packaging/check-blow-msi.ps1 -Msi $msi[0].FullName
+      - name: Upload Blow MSI artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: Blow-x64-msi
+          path: clients/windows/packaging/out-blow/Blow-*-x64.msi
+          retention-days: 14

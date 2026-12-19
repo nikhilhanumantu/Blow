@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{Audio, AxAction, Backends};
+use crate::backend::{Audio, AxAction, Backends, Overlay};
+use crate::draw::{self, DrawCommand, DrawShape};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
@@ -153,6 +154,8 @@ pub struct Client<T: Transport> {
     pub results: Vec<CommandResult>,
     /// Optional real-time audio backend (WASAPI in `blow-app`).
     audio: Option<Box<dyn Audio>>,
+    /// Optional click-through screen overlay backend (`draw`, `draw.visible`).
+    overlay: Option<Box<dyn Overlay>>,
     audio_seq: u32,
     capturing_audio: bool,
     live_active: bool,
@@ -190,6 +193,7 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
             audio: None,
+            overlay: None,
             audio_seq: 0,
             capturing_audio: false,
             live_active: false,
@@ -197,6 +201,20 @@ impl<T: Transport> Client<T> {
             transcripts: Vec::new(),
             live_activities: Vec::new(),
             refusals: Vec::new(),
+        }
+    }
+
+    /// Attach a click-through screen overlay backend before calling
+    /// [`Client::start`] so `"draw"` (and `"draw.visible"` when visible to
+    /// capture) are advertised dynamically.
+    pub fn set_overlay(&mut self, overlay: Box<dyn Overlay>) {
+        self.overlay = Some(overlay);
+    }
+
+    /// Clear all drawings currently displayed on the overlay.
+    pub fn clear_overlay(&mut self) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.clear();
         }
     }
 
@@ -344,6 +362,12 @@ impl<T: Transport> Client<T> {
             capabilities.push(LIVE_CAPABILITIES[0].to_string()); // "live"
             if audio.can_play() {
                 capabilities.push(LIVE_CAPABILITIES[1].to_string()); // "voice.out"
+            }
+        }
+        if let Some(overlay) = self.overlay.as_ref() {
+            capabilities.push(DRAW_CAPABILITIES[0].to_string()); // "draw"
+            if overlay.visible_in_capture() {
+                capabilities.push(DRAW_CAPABILITIES[1].to_string()); // "draw.visible"
             }
         }
         // The brain uses the first display until the frame metadata arrives.
@@ -603,6 +627,13 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
+            BrainEvent::InkDraw(ink) => {
+                if let Some(cmd) = DrawCommand::from_ink(ink)
+                    && let Some((_, mapping)) = self.frames.back().copied()
+                {
+                    let _ = self.apply_overlay(&cmd, mapping);
+                }
+            }
             BrainEvent::LiveState(s) => {
                 self.live_active = s.on;
                 if !s.on {
@@ -685,6 +716,9 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if let Line::Draw(cmd) = &line {
+            return self.run_draw(c, cmd);
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -876,14 +910,81 @@ impl<T: Transport> Client<T> {
         Ok(json!({ "via": via, "element": read_back }))
     }
 
-    /// Feed one user input event from the OS monitor. Esc twice stops the
-    /// session for good; other user input NACKs what is in flight.
+    fn apply_overlay(&mut self, cmd: &DrawCommand, mapping: Mapping) -> Result<(), String> {
+        if cmd.shape == DrawShape::Clear {
+            if let Some(overlay) = self.overlay.as_mut() {
+                overlay.clear();
+            }
+            return Ok(());
+        }
+        if let Some(rect) = cmd.bounds()
+            && let Some(target) = self.binding()
+        {
+            let pw = self.b.ax.password_rects(target, mapping.region, mapping.frame);
+            if draw::overlaps_any_password_rect(rect, &pw) {
+                return Err("draw_secure_field".into());
+            }
+        }
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.apply(cmd, mapping.region, mapping.frame)?;
+        }
+        Ok(())
+    }
+
+    fn run_draw(&mut self, c: &WireCommand, cmd: &DrawCommand) -> Result<Value, String> {
+        if self.overlay.is_none() {
+            return Ok(json!({ "via": "noop" }));
+        }
+        let mapping = c
+            .frame_seq
+            .or(c.seq)
+            .and_then(|seq| self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m))
+            .or_else(|| self.frames.back().map(|(_, m)| *m))
+            .unwrap_or(Mapping {
+                region: [0.0, 0.0, 1.0, 1.0],
+                frame: [1, 1],
+            });
+        let mut resolved = cmd.clone();
+        if let Some(n) = cmd.element {
+            let r = c.element.as_ref().ok_or("bad_command: draw element without table")?;
+            let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table).ok_or("stale_target")?;
+            let el = table.iter().find(|e| e.n == Some(n)).ok_or("stale_target")?;
+            let (cx, cy) = (el.x + el.w / 2, el.y + el.h / 2);
+            resolved.nums = match cmd.shape {
+                DrawShape::Box | DrawShape::Highlight | DrawShape::Ellipse => vec![el.x, el.y, el.w, el.h],
+                DrawShape::Circle => vec![cx, cy, (el.w.max(el.h) / 2).max(16)],
+                DrawShape::Arrow => vec![(el.x - 60).max(0), (el.y - 40).max(0), cx, cy],
+                DrawShape::Step | DrawShape::Label | DrawShape::Card | DrawShape::Answer => vec![el.x, el.y],
+                _ => cmd.nums.clone(),
+            };
+        }
+        self.apply_overlay(&resolved, mapping)?;
+        Ok(json!({ "via": "overlay" }))
+    }
+
+    /// Feed one user input event from the OS monitor. Single Esc clears active
+    /// drawings (`draw.event` cleared); Esc twice stops the session for good;
+    /// other user input NACKs what is in flight.
     ///
     /// Takeover follows the macOS client: it applies while commands are in
     /// flight or the agent holds a key or button, and not in background or
     /// guide mode (the user keeps working elsewhere there). Esc twice applies
     /// in every mode. Both let go of whatever the agent holds.
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
+        if !self.stopped
+            && matches!(e.kind, UserEventKind::KeyDown { escape: true })
+            && self.overlay.as_ref().is_some_and(|o| o.has_drawings())
+        {
+            self.clear_overlay();
+            self.send(
+                ev::DRAW_EVENT,
+                &DrawEvent {
+                    kind: DrawKind::Cleared,
+                    ids: None,
+                    by: Some(DrawBy::User),
+                },
+            )?;
+        }
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let busy = interrupts && (!self.queue.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
@@ -901,6 +1002,7 @@ impl<T: Transport> Client<T> {
                     audio.stop_capture();
                     audio.flush_output();
                 }
+                self.clear_overlay();
                 NackScope::Escape
             }
         };
@@ -948,13 +1050,14 @@ impl<T: Transport> Client<T> {
     }
 }
 
-/// Exit, an error or a panic: never leave a key, button, or live mic open.
+/// Exit, an error or a panic: never leave a key, button, overlay, or live mic open.
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
         if let Some(audio) = self.audio.as_mut() {
             audio.stop_capture();
             audio.flush_output();
         }
+        self.clear_overlay();
         let _ = self.release_input();
     }
 }

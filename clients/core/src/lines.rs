@@ -15,11 +15,11 @@
 //! `type hello` arrive like that and must mean here what the brain checked.
 //! Element lines always arrive in the form above.
 //!
-//! TODO(draw): drawing on screen (box, circle, arrow, step, label, card, pen,
-//! marker, erase, clear, answer; `x-draw` in protocol/freefall-protocol.v1.json
-//! and docs/draw.md) is not implemented on Windows and Linux yet. These clients
-//! do not send the `draw` capability, so the brain sends them only `point` and
-//! the v1 ink lines; an overlay per display, the checks and `draw.event` come later.
+//! Overlay draw commands (`box`, `circle`, `ellipse`, `line`, `arrow`,
+//! `stroke`, `step`, `label`, `card`, `text`, `pen`, `marker`, `erase`,
+//! `clear`, `answer`) are parsed via [`crate::draw`] and never post input.
+
+use crate::draw::{self, DrawCommand, DrawShape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -90,6 +90,8 @@ pub enum Line {
     NoInput {
         verb: String,
     },
+    /// Screen overlay command (never posts input).
+    Draw(DrawCommand),
 }
 
 pub const MAX_TYPE_CHARS: usize = 2_000;
@@ -114,7 +116,7 @@ impl Line {
         }
     }
     pub fn posts_input(&self) -> bool {
-        !matches!(self, Line::NoInput { .. } | Line::Wait { .. })
+        !matches!(self, Line::NoInput { .. } | Line::Wait { .. } | Line::Draw(_))
     }
 }
 
@@ -336,6 +338,7 @@ pub fn parse(line: &str) -> Result<Line, String> {
             Line::Open { target }
         }
         "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
+        other if DrawShape::from_verb(other).is_some() => Line::Draw(draw::parse_draw(other, rest)?),
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })

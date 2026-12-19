@@ -87,6 +87,28 @@ pub fn crop(src: &Bgra, origin: [f64; 2], region: [f64; 4]) -> Result<Bgra, Stri
     })
 }
 
+/// Paint every `[x, y, w, h]` rectangle (in global coordinates relative to
+/// `origin`) solid opaque black (`[0, 0, 0, 255]`) before JPEG encoding so
+/// password field pixels never leave the machine.
+pub fn mask_rects(img: &mut Bgra, origin: [f64; 2], rects: &[[f64; 4]]) {
+    for r in rects {
+        if r[2] <= 0.0 || r[3] <= 0.0 || !r.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let local = [r[0] - origin[0], r[1] - origin[1], r[2], r[3]];
+        let Some([x, y, w, h]) = clamp_rect(local, img.width, img.height) else {
+            continue;
+        };
+        for row in y..y + h {
+            let start = (row as usize * img.width as usize + x as usize) * 4;
+            let end = start + w as usize * 4;
+            for px in img.data[start..end].chunks_exact_mut(4) {
+                px.copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+    }
+}
+
 /// One captured window of the target: its pixels and where they sit
 /// (global pixels, top-left), and the parts of it the plan keeps.
 pub struct Layer<'a> {
@@ -596,5 +618,23 @@ mod tests {
         assert_eq!(stride, 12);
         assert_eq!(&buf[..9], &[1, 2, 3, 1, 2, 3, 1, 2, 3]);
         assert_eq!(buf.len(), 24);
+    }
+
+    #[test]
+    fn mask_rects_blacks_out_overlapping_password_regions_and_clips() {
+        let mut img = solid(6, 4, [200, 150, 100]);
+        // First rect overlaps (2..5, 1..3) with global origin (-10, 5);
+        // second rect lies outside and must be ignored.
+        mask_rects(
+            &mut img,
+            [-10.0, 5.0],
+            &[[-8.0, 6.0, 3.0, 2.0], [100.0, 100.0, 10.0, 10.0], [0.0, 0.0, 0.0, 5.0]],
+        );
+        let at = |x: u32, y: u32| img.px(x, y).to_vec();
+        assert_eq!(at(1, 1), vec![200, 150, 100, 255]);
+        assert_eq!(at(2, 1), vec![0, 0, 0, 255]);
+        assert_eq!(at(4, 2), vec![0, 0, 0, 255]);
+        assert_eq!(at(5, 2), vec![200, 150, 100, 255]);
+        assert_eq!(at(2, 3), vec![200, 150, 100, 255]);
     }
 }
