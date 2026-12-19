@@ -19,7 +19,7 @@ use crate::owner;
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
+use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
