@@ -6,14 +6,12 @@
 //! the Windows microphone privacy indicator.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 pub use freefall_client_core::backend::AUDIO_SAMPLE_RATE;
 
 /// Upper bound on buffered playback audio (30 seconds at 24 kHz mono).
 const MAX_PLAYBACK_SAMPLES: usize = (AUDIO_SAMPLE_RATE as usize) * 30;
-/// Upper bound on buffered microphone capture audio (10 seconds at 24 kHz mono).
-const MAX_CAPTURE_BYTES: usize = (AUDIO_SAMPLE_RATE as usize) * 2 * 10;
 
 fn clamp_i16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16
@@ -265,7 +263,7 @@ impl PlaybackQueue {
     pub fn fill_i16(&self, out: &mut [i16], channels: usize, out_rate: u32) {
         let mut tmp = vec![0.0f32; out.len()];
         self.fill_f32(&mut tmp, channels, out_rate);
-        for (dst, src) in out.iter_mut().zip(tmp.into_iter()) {
+        for (dst, src) in out.iter_mut().zip(tmp) {
             *dst = clamp_i16(src);
         }
     }
@@ -273,7 +271,7 @@ impl PlaybackQueue {
     pub fn fill_i32(&self, out: &mut [i32], channels: usize, out_rate: u32) {
         let mut tmp = vec![0.0f32; out.len()];
         self.fill_f32(&mut tmp, channels, out_rate);
-        for (dst, src) in out.iter_mut().zip(tmp.into_iter()) {
+        for (dst, src) in out.iter_mut().zip(tmp) {
             *dst = (src.clamp(-1.0, 1.0) * 2_147_483_647.0).round() as i32;
         }
     }
@@ -287,7 +285,10 @@ mod wasapi {
     use cpal::{SampleFormat, Stream, StreamConfig};
     use freefall_client_core::backend::Audio;
 
-    use super::{MAX_CAPTURE_BYTES, PcmResampler, PlaybackQueue};
+    use super::{AUDIO_SAMPLE_RATE, PcmResampler, PlaybackQueue};
+
+    /// Upper bound on buffered microphone capture audio (10 seconds at 24 kHz mono).
+    const MAX_CAPTURE_BYTES: usize = (AUDIO_SAMPLE_RATE as usize) * 2 * 10;
 
     /// Windows WASAPI audio backend (`cpal`) providing 24 kHz mono PCM16 LE
     /// microphone capture and low-latency interruptible speaker playback.
