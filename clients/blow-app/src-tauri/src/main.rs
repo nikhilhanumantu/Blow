@@ -218,6 +218,15 @@ mod desktop {
         }
     }
 
+    #[tauri::command]
+    fn open_workspace(app: AppHandle) {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
+    }
+
     pub fn run() {
         let settings = load_settings_from(&settings_path());
         let brain = Arc::new(BrainManager::new());
@@ -250,33 +259,41 @@ mod desktop {
                     .build(),
             )
             .setup(move |app| {
-                for label in ["hud", "confirm"] {
+                for label in ["main", "hud", "confirm"] {
                     if let Some(win) = app.get_webview_window(label) {
                         win_ui::exclude_from_capture(&win)
                             .map_err(|e| std::io::Error::other(format!("{label}: {e}")))?;
                         if label == "hud" {
                             win_ui::position_hud_top_center(&win);
-                        } else {
+                        } else if label == "confirm" {
                             win_ui::position_confirm_pill(&win);
                         }
                     }
                 }
 
-                let show_item = MenuItem::with_id(app, "show", "Show HUD (Ctrl+Space)", true, None::<&str>)?;
+                let workspace_item = MenuItem::with_id(app, "workspace", "Open BLOW Workspace", true, None::<&str>)?;
+                let show_item = MenuItem::with_id(app, "show", "Quick HUD (Ctrl+Space)", true, None::<&str>)?;
                 let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
                 let quit_item = MenuItem::with_id(app, "quit", "Quit Blow", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&show_item, &settings_item, &quit_item])?;
+                let menu = Menu::with_items(app, &[&workspace_item, &show_item, &settings_item, &quit_item])?;
 
                 let mut tray_builder = TrayIconBuilder::with_id("blow-tray")
                     .menu(&menu)
                     .tooltip("Blow — Idle: Starting brain…")
                     .on_menu_event(|app, event| match event.id.as_ref() {
+                        "workspace" => {
+                            if let Some(main) = app.get_webview_window("main") {
+                                let _ = main.unminimize();
+                                let _ = main.show();
+                                let _ = main.set_focus();
+                            }
+                        }
                         "show" => toggle_hud(app),
                         "settings" => {
-                            if let Some(hud) = app.get_webview_window("hud") {
-                                win_ui::position_hud_top_center(&hud);
-                                let _ = hud.show();
-                                let _ = hud.set_focus();
+                            if let Some(main) = app.get_webview_window("main") {
+                                let _ = main.unminimize();
+                                let _ = main.show();
+                                let _ = main.set_focus();
                             }
                             let _ = app.emit("blow://open-settings", ());
                         }
@@ -321,7 +338,8 @@ mod desktop {
                 stop_task,
                 toggle_voice,
                 answer_confirm,
-                hide_hud
+                hide_hud,
+                open_workspace
             ])
             .build(tauri::generate_context!())
             .expect("failed to build Blow");

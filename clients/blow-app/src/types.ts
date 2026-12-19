@@ -6,6 +6,23 @@ export type VoiceMode = "auto" | "live" | "push-to-talk";
 
 export type InputMode = "dry-run" | "background" | "drive" | "guide";
 
+export type NavTab = "home" | "agent" | "history" | "files" | "apps" | "settings";
+
+export type ThemeMode = "light" | "dark";
+
+export type MascotState =
+  | "idle"
+  | "thinking"
+  | "planning"
+  | "executing"
+  | "completed"
+  | "error"
+  | "paused";
+
+export type WorkflowStage = "idle" | "thinking" | "planning" | "executing" | "completed";
+
+export type ActivityStage = "idle" | "plan" | "tools" | "execute" | "verify" | "done";
+
 export interface BlowSettings {
   provider: string;
   decider: string;
@@ -61,4 +78,28 @@ export interface ConfirmPromptPayload {
   cmd_id?: string | null;
   summary: string;
   countdown_s: number;
+}
+
+export interface TaskHistoryItem {
+  id: string;
+  prompt: string;
+  mode: InputMode;
+  targetApp: string | null;
+  status: "completed" | "error" | "stopped" | "running" | "preview";
+  message: string;
+  timestamp: number;
+}
+
+export interface AttachmentItem {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+}
+
+export interface LogEntry {
+  id: string;
+  time: number;
+  kind: "info" | "say" | "error" | "user" | "agent";
+  text: string;
 }
