@@ -17,6 +17,7 @@ export function SettingsPage() {
   const [liveProviderSpec, setLiveProviderSpec] = useState("");
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("auto");
   const [speakReplies, setSpeakReplies] = useState(true);
+  const [hotkey, setHotkey] = useState("ctrl+space");
   const [driveConsent, setDriveConsent] = useState(false);
   const [mouseSpeed, setMouseSpeed] = useState<MouseSpeed>("balanced");
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -29,6 +30,7 @@ export function SettingsPage() {
     setLiveProviderSpec(snapshot.settings.live_provider ?? "");
     setVoiceMode(snapshot.settings.voice_mode ?? "auto");
     setSpeakReplies(snapshot.settings.speak_replies ?? true);
+    setHotkey(snapshot.settings.hotkey ?? "ctrl+space");
     setDriveConsent(snapshot.settings.drive_consent);
     setMouseSpeed(snapshot.settings.mouse_speed);
     setVendor(snapshot.settings.provider.split(":")[0] || "openrouter");
@@ -46,6 +48,7 @@ export function SettingsPage() {
       live_provider: liveProviderSpec,
       voice_mode: voiceMode,
       speak_replies: speakReplies,
+      hotkey,
       drive_consent: driveConsent,
       mouse_speed: mouseSpeed,
       onboarding_done: true,
@@ -56,7 +59,8 @@ export function SettingsPage() {
       pushLog("info", "Settings saved and brain restarting.");
       setSavedNotice("Settings saved & applied.");
     } else {
-      setSavedNotice("Preview mode: settings are only saved in the Windows Tauri app.");
+      localStorage.setItem("blow-drive-consent", driveConsent ? "true" : "false");
+      setSavedNotice("Saved Drive consent for local web bridge.");
     }
     window.setTimeout(() => setSavedNotice(null), 3000);
   };

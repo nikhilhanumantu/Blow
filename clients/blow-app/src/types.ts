@@ -29,9 +29,20 @@ export interface BlowSettings {
   live_provider: string;
   voice_mode: VoiceMode;
   speak_replies: boolean;
+  hotkey: string;
   drive_consent: boolean;
   mouse_speed: MouseSpeed;
   onboarding_done: boolean;
+}
+
+export interface PermissionCheck {
+  ok: boolean;
+  detail: string;
+}
+
+export interface ApiKeyValidation {
+  ok: boolean;
+  message: string;
 }
 
 export interface LiveTranscriptPayload {

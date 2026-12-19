@@ -11,7 +11,8 @@ param(
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
   [string] $HostPython = "python",
   [string] $Version = "0.1.0",
-  [string] $WixVersion = "5.0.2"
+  [string] $WixVersion = "5.0.2",
+  [switch] $SkipFrontendBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,10 +27,23 @@ if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -F
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
 
 Write-Host "1/4 Blow frontend & binaries (release)"
-npm --prefix (Join-Path $Root "clients\blow-app") ci
-if ($LASTEXITCODE -ne 0) { throw "npm ci failed for blow-app" }
-npm --prefix (Join-Path $Root "clients\blow-app") run build
-if ($LASTEXITCODE -ne 0) { throw "npm run build failed for blow-app" }
+$BlowAppDir = Join-Path $Root "clients\blow-app"
+if (-not $SkipFrontendBuild) {
+  npm --prefix $BlowAppDir ci
+  if ($LASTEXITCODE -ne 0) { throw "npm ci failed for blow-app" }
+  npm --prefix $BlowAppDir run build
+  if ($LASTEXITCODE -ne 0) { throw "npm run build failed for blow-app" }
+}
+$DistDir = Join-Path $BlowAppDir "dist"
+if (-not (Test-Path -LiteralPath (Join-Path $DistDir "index.html"))) {
+  throw "missing Blow frontend dist\index.html at $DistDir"
+}
+Copy-Item -LiteralPath $DistDir -Destination (Join-Path $Stage "dist") -Recurse -Force
+
+$IconIco = Join-Path $BlowAppDir "src-tauri\icons\icon.ico"
+if (-not (Test-Path -LiteralPath $IconIco)) {
+  throw "missing Blow icon at $IconIco"
+}
 
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
 $PreviousRustFlags = $env:RUSTFLAGS
@@ -44,7 +58,7 @@ Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\blow.exe")
 if ($LASTEXITCODE -ne 0) { throw "blow.exe needs a Visual C++ runtime DLL (see above)" }
 
-cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p blow-app --bin blow-app
+cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p blow-app --bin blow-app --features tauri/custom-protocol
 if ($LASTEXITCODE -ne 0) { throw "cargo build blow-app failed" }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\blow-app.exe") -Destination (Join-Path $Stage "bin\blow-app.exe")
 
@@ -192,7 +206,7 @@ try {
   & $Wix extension add $UiExt
   if ($LASTEXITCODE -ne 0) { throw "cannot add $UiExt" }
   & $Wix build (Join-Path $Here "Blow.wxs") -arch x64 -ext $UiExt `
-    -d "Version=$Version" -d "StageDir=$Stage" -d "LicenseRtf=$LicenseRtf" -o $Msi
+    -d "Version=$Version" -d "StageDir=$Stage" -d "LicenseRtf=$LicenseRtf" -d "IconIco=$IconIco" -o $Msi
   if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 } finally {
   Pop-Location

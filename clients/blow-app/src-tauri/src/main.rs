@@ -18,15 +18,15 @@ mod desktop {
     use freefall_client_core::protocol::Mode;
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
-    use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+    use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
     use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
     use crate::brain_ctl::BrainManager;
     use crate::creds;
     use crate::session_ctl::SessionController;
     use crate::state::{
-        AppStatus, BlowSettings, ConfirmBroker, PROVIDERS, ProviderPreset, RunningWindow, load_settings_from,
-        save_settings_to, settings_path,
+        ApiKeyValidation, AppStatus, BlowSettings, ConfirmBroker, PROVIDERS, PermissionCheck, ProviderPreset,
+        RunningWindow, load_settings_from, save_settings_to, settings_path,
     };
     use crate::win_ui;
 
@@ -227,6 +227,53 @@ mod desktop {
         }
     }
 
+    #[tauri::command]
+    fn launch_desktop_hud(app: AppHandle) {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.hide();
+        }
+        if let Some(hud) = app.get_webview_window("hud") {
+            win_ui::position_hud_top_center(&hud);
+            let _ = hud.show();
+            let _ = hud.set_focus();
+        }
+    }
+
+    #[tauri::command]
+    async fn check_screen_capture() -> PermissionCheck {
+        tauri::async_runtime::spawn_blocking(win_ui::check_screen_capture)
+            .await
+            .unwrap_or_else(|e| PermissionCheck {
+                ok: false,
+                detail: format!("screen capture probe failed: {e}"),
+            })
+    }
+
+    #[tauri::command]
+    async fn check_microphone() -> PermissionCheck {
+        tauri::async_runtime::spawn_blocking(win_ui::check_microphone)
+            .await
+            .unwrap_or_else(|e| PermissionCheck {
+                ok: false,
+                detail: format!("microphone probe failed: {e}"),
+            })
+    }
+
+    #[tauri::command]
+    fn open_microphone_settings() -> Result<(), String> {
+        win_ui::open_microphone_settings()
+    }
+
+    #[tauri::command]
+    async fn validate_api_key(vendor: String, api_key: String) -> ApiKeyValidation {
+        tauri::async_runtime::spawn_blocking(move || win_ui::validate_api_key(&vendor, &api_key))
+            .await
+            .unwrap_or_else(|e| ApiKeyValidation {
+                ok: false,
+                message: format!("API key validation failed: {e}"),
+            })
+    }
+
     pub fn run() {
         let settings = load_settings_from(&settings_path());
         let brain = Arc::new(BrainManager::new());
@@ -258,6 +305,23 @@ mod desktop {
                     })
                     .build(),
             )
+            .on_window_event(|window, event| {
+                if window.label() == "main"
+                    && let WindowEvent::CloseRequested { api, .. } = event
+                {
+                    let onboarding_done = window
+                        .app_handle()
+                        .state::<AppState>()
+                        .settings
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .onboarding_done;
+                    if onboarding_done {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            })
             .setup(move |app| {
                 for label in ["main", "hud", "confirm"] {
                     if let Some(win) = app.get_webview_window(label) {
@@ -269,6 +333,21 @@ mod desktop {
                             win_ui::position_confirm_pill(&win);
                         }
                     }
+                }
+
+                // Skydive-style launch: first run opens the setup wizard inside
+                // `main`; subsequent launches go straight to System Tray + floating HUD.
+                if settings.onboarding_done {
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.hide();
+                    }
+                    if let Some(hud) = app.get_webview_window("hud") {
+                        win_ui::position_hud_top_center(&hud);
+                        let _ = hud.show();
+                    }
+                } else if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
+                    let _ = main.set_focus();
                 }
 
                 let workspace_item = MenuItem::with_id(app, "workspace", "Open BLOW Workspace", true, None::<&str>)?;
@@ -339,7 +418,12 @@ mod desktop {
                 toggle_voice,
                 answer_confirm,
                 hide_hud,
-                open_workspace
+                open_workspace,
+                launch_desktop_hud,
+                check_screen_capture,
+                check_microphone,
+                open_microphone_settings,
+                validate_api_key
             ])
             .build(tauri::generate_context!())
             .expect("failed to build Blow");

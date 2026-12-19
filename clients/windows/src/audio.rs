@@ -493,10 +493,36 @@ mod wasapi {
             self.output_stream = None;
         }
     }
+
+    /// Probes the default WASAPI microphone device by opening its input stream
+    /// configuration and immediately dropping it (no audio is recorded or kept).
+    pub fn probe_microphone() -> Result<String, String> {
+        let host = cpal::default_host();
+        let device = host
+            .default_input_device()
+            .ok_or_else(|| "no default microphone device found".to_string())?;
+        let supported = device
+            .default_input_config()
+            .map_err(|e| format!("microphone unavailable or access denied: {e}"))?;
+        let format = supported.sample_format();
+        let rate = supported.sample_rate();
+        let channels = supported.channels() as usize;
+        let config: StreamConfig = supported.into();
+        let err_fn = |_err: cpal::Error| {};
+        let stream = match format {
+            SampleFormat::F32 => device.build_input_stream(config, move |_: &[f32], _| {}, err_fn, None),
+            SampleFormat::I16 => device.build_input_stream(config, move |_: &[i16], _| {}, err_fn, None),
+            SampleFormat::I32 => device.build_input_stream(config, move |_: &[i32], _| {}, err_fn, None),
+            other => return Err(format!("unsupported microphone format: {other:?}")),
+        }
+        .map_err(|e| format!("cannot open microphone stream: {e}"))?;
+        drop(stream);
+        Ok(format!("{rate} Hz · {channels} ch"))
+    }
 }
 
 #[cfg(windows)]
-pub use wasapi::WasapiAudio;
+pub use wasapi::{WasapiAudio, probe_microphone};
 
 #[cfg(test)]
 mod tests {

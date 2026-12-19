@@ -11,17 +11,18 @@ export function ProgressIndicator({
   value,
   label,
   showPercent = true,
-  heightClass = "h-2.5",
+  heightClass = "h-3",
 }: ProgressIndicatorProps) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
 
   return (
     <div className="flex w-full items-center gap-3">
       <div
-        className={`relative flex-1 overflow-hidden rounded-full border ${heightClass}`}
+        className={`relative flex-1 overflow-hidden rounded-full border backdrop-blur-md ${heightClass}`}
         style={{
-          background: "rgba(21, 94, 239, 0.12)",
-          borderColor: "var(--glass-border)",
+          background: "rgba(18, 66, 184, 0.16)",
+          borderColor: "rgba(255, 255, 255, 0.72)",
+          boxShadow: "inset 0 2px 6px rgba(15, 45, 130, 0.18)",
         }}
         role="progressbar"
         aria-valuenow={clamped}
@@ -30,7 +31,7 @@ export function ProgressIndicator({
         aria-label={label ?? "Task progress"}
       >
         <motion.div
-          className="animate-blow-progress h-full rounded-full shadow-[0_0_14px_rgba(22,217,245,0.5)]"
+          className="animate-blow-progress h-full rounded-full shadow-[0_0_16px_rgba(15,217,245,0.75)]"
           initial={false}
           animate={{ width: `${clamped}%` }}
           transition={{ type: "spring", stiffness: 120, damping: 20 }}
@@ -38,7 +39,7 @@ export function ProgressIndicator({
       </div>
       {showPercent && (
         <span
-          className="min-w-[38px] text-right text-sm font-bold tabular-nums"
+          className="min-w-[40px] text-right text-sm font-extrabold tabular-nums"
           style={{ color: "var(--blow-primary)" }}
         >
           {clamped}%

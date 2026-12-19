@@ -125,7 +125,9 @@ interface BlowStore {
   activityNote: string | null;
   pendingConfirm: ConfirmPromptPayload | null;
   errorMessage: string | null;
+  lastReply: string | null;
   isPreviewMode: boolean;
+  bridgeConnected: boolean;
 
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
@@ -143,6 +145,8 @@ interface BlowStore {
   setTranscript: (t: LiveTranscriptPayload | null) => void;
   setActivityNote: (note: string | null) => void;
   setPendingConfirm: (req: ConfirmPromptPayload | null) => void;
+  setLastReply: (reply: string | null) => void;
+  setBridgeConnected: (connected: boolean, providerLabel?: string) => void;
   setMascotPreviewState: (state: MascotState) => void;
   setPaused: (paused: boolean) => void;
   beginTask: (prompt: string, mode: InputMode, targetApp: string | null, previewOnly?: boolean) => string;
@@ -180,7 +184,9 @@ export const useBlowStore = create<BlowStore>((set, get) => ({
   activityNote: null,
   pendingConfirm: null,
   errorMessage: null,
+  lastReply: null,
   isPreviewMode: !isTauriRuntime(),
+  bridgeConnected: false,
 
   setTheme: (theme) => {
     try {
@@ -254,6 +260,18 @@ export const useBlowStore = create<BlowStore>((set, get) => ({
   setTranscript: (transcript) => set({ transcript }),
   setActivityNote: (activityNote) => set({ activityNote }),
   setPendingConfirm: (pendingConfirm) => set({ pendingConfirm }),
+  setLastReply: (lastReply) => set({ lastReply }),
+  setBridgeConnected: (bridgeConnected, providerLabel) =>
+    set((s) => ({
+      bridgeConnected,
+      isPreviewMode: !isTauriRuntime() && !bridgeConnected,
+      statusText:
+        bridgeConnected && s.status === "idle"
+          ? providerLabel
+            ? `Ready · ${providerLabel}`
+            : "Ready · Gemini connected"
+          : s.statusText,
+    })),
 
   setMascotPreviewState: (mascotState) => {
     const wf: WorkflowStage =
@@ -317,6 +335,7 @@ export const useBlowStore = create<BlowStore>((set, get) => ({
       progress: previewOnly ? stageProgress("planning") : stageProgress("thinking"),
       isPaused: false,
       errorMessage: null,
+      lastReply: null,
       history,
       logs: [
         ...s.logs.slice(-199),
@@ -348,6 +367,7 @@ export const useBlowStore = create<BlowStore>((set, get) => ({
       progress: ok && !stopped ? 100 : 0,
       isPaused: stopped,
       errorMessage: ok ? null : message,
+      lastReply: ok && !stopped && message && message !== "Done" ? message : s.lastReply,
       voiceActive: false,
       voiceKind: "none",
       activityNote: null,
@@ -370,12 +390,16 @@ export const useBlowStore = create<BlowStore>((set, get) => ({
       currentTask: "",
       attachments: [],
       errorMessage: null,
+      lastReply: null,
       isPaused: false,
       mascotState: "idle",
       workflowStage: "idle",
       activityStage: "idle",
       progress: 0,
-      statusText: isTauriRuntime() ? "Ready" : "Preview mode (desktop backend unavailable)",
+      statusText:
+        isTauriRuntime() || get().bridgeConnected
+          ? "Ready"
+          : "Preview mode (desktop backend unavailable)",
       status: "idle",
     }),
 

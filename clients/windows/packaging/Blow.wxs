@@ -19,6 +19,8 @@
 
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/nikhilhanumantu/Blow" />
     <Property Id="ARPHELPLINK" Value="https://github.com/nikhilhanumantu/Blow/issues" />
+    <Icon Id="BlowIcon" SourceFile="$(var.IconIco)" />
+    <Property Id="ARPPRODUCTICON" Value="BlowIcon" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Blow" />
@@ -37,9 +39,22 @@
         <Shortcut Id="BlowStart"
                   Name="Blow"
                   Description="Launch Blow — Autonomous AI Agent for Windows"
-                  Target="[INSTALLFOLDER]blow.cmd"
-                  WorkingDirectory="INSTALLFOLDER" />
+                  Target="[INSTALLFOLDER]bin\blow-app.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="BlowIcon" />
         <RegistryValue Root="HKCU" Key="Software\Blow" Name="StartMenuEntry" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopEntry" Guid="E72A91B4-4C0D-4F88-96B3-2A5D8C10F47E">
+        <Shortcut Id="BlowDesktop"
+                  Name="Blow"
+                  Description="Launch Blow — Autonomous AI Agent for Windows"
+                  Target="[INSTALLFOLDER]bin\blow-app.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="BlowIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Blow" Name="DesktopEntry" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
 
@@ -47,13 +62,27 @@
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
       <ComponentRef Id="StartMenuEntry" />
+      <ComponentRef Id="DesktopEntry" />
     </Feature>
 
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
-                 Value="Blow is installed in [INSTALLFOLDER]. Launch it from the Start menu: Blow."
+                 Value="Blow is installed in [INSTALLFOLDER]. Launch it from the Desktop or Start menu shortcut."
                  After="CostFinalize"
                  Sequence="ui" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Blow" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="LaunchBlow"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]bin\blow-app.exe&quot;"
+                  Return="asyncNoWait" />
+    <UI>
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchBlow"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
   </Package>
 </Wix>

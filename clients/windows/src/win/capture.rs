@@ -245,6 +245,29 @@ fn monitors() -> Vec<Monitor> {
         .collect()
 }
 
+/// Verifies that Windows.Graphics.Capture is supported in this session, at
+/// least one monitor is visible, and D3D11/WinRT capture interop initializes.
+/// Does not start a capture session, so no yellow capture border appears.
+pub fn probe_screen_capture() -> Result<usize, String> {
+    let mut session = 0u32;
+    // SAFETY: plain out-parameter call on this process's own id.
+    let session = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
+        .ok()
+        .map(|_| session);
+    let supported =
+        GraphicsCaptureSession::IsSupported().map_err(|e| format!("{} ({:#010x})", e.message(), e.code().0));
+    if let Some(why) = frame::capture_unavailable(session, supported) {
+        return Err(why);
+    }
+    let found = monitors();
+    if found.is_empty() {
+        return Err("no active display monitor found".into());
+    }
+    let _d3d = D3d::new()?;
+    let _interop = WinCapture::interop()?;
+    Ok(found.len())
+}
+
 pub struct WinCapture {
     d3d: D3d,
     jpeg: Jpeg,

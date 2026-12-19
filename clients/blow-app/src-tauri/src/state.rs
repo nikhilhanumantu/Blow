@@ -91,6 +91,10 @@ fn default_speak_replies() -> bool {
     true
 }
 
+fn default_hotkey() -> String {
+    "ctrl+space".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProviderPreset {
     pub vendor: &'static str,
@@ -143,6 +147,13 @@ pub const PROVIDERS: &[ProviderPreset] = &[
         default_model: "ollama:qwen3-vl:8b",
         needs_key: false,
     },
+    ProviderPreset {
+        vendor: "demo",
+        label: "Demo (Offline)",
+        env_var: None,
+        default_model: "fake:demo",
+        needs_key: false,
+    },
 ];
 
 pub fn provider_preset(vendor: &str) -> Option<&'static ProviderPreset> {
@@ -160,6 +171,8 @@ pub struct BlowSettings {
     pub voice_mode: VoiceMode,
     #[serde(default = "default_speak_replies")]
     pub speak_replies: bool,
+    #[serde(default = "default_hotkey")]
+    pub hotkey: String,
     pub drive_consent: bool,
     pub mouse_speed: MouseSpeed,
     pub onboarding_done: bool,
@@ -173,6 +186,7 @@ impl Default for BlowSettings {
             live_provider: String::new(),
             voice_mode: VoiceMode::Auto,
             speak_replies: true,
+            hotkey: default_hotkey(),
             drive_consent: false,
             mouse_speed: MouseSpeed::Balanced,
             onboarding_done: false,
@@ -226,6 +240,18 @@ pub struct RunningWindow {
     pub pid: u32,
     pub exe: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PermissionCheck {
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiKeyValidation {
+    pub ok: bool,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -314,6 +340,7 @@ mod tests {
             live_provider: "openai-realtime:gpt-realtime-2.1".into(),
             voice_mode: VoiceMode::Auto,
             speak_replies: true,
+            hotkey: "ctrl+space".into(),
             drive_consent: true,
             mouse_speed: MouseSpeed::Fast,
             onboarding_done: true,

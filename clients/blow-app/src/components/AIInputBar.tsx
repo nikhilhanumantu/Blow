@@ -53,19 +53,19 @@ export function AIInputBar({
           {attachments.map((file) => (
             <span
               key={file.id}
-              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium"
+              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold backdrop-blur-md"
               style={{
                 background: "var(--pill-bg)",
                 borderColor: "var(--glass-border)",
-                color: "var(--text-secondary)",
+                color: "var(--text-primary)",
               }}
             >
-              <Paperclip className="h-3 w-3 text-blue-500" />
+              <Paperclip className="h-3 w-3 text-blue-600 dark:text-cyan-400" />
               <span className="max-w-[160px] truncate">{file.name}</span>
               <button
                 type="button"
                 onClick={() => removeAttachment(file.id)}
-                className="rounded-full p-0.5 hover:bg-rose-500/15 hover:text-rose-500"
+                className="rounded-full p-0.5 hover:bg-rose-500/15 hover:text-rose-600"
                 aria-label={`Remove ${file.name}`}
               >
                 <X className="h-3 w-3" />
@@ -75,15 +75,17 @@ export function AIInputBar({
         </div>
       )}
 
-      <div className={`blow-input-wrap flex items-center gap-2 rounded-full ${compact ? "px-3 py-1.5" : "px-4 py-2"}`}>
-        <Sparkles className="h-4.5 w-4.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+      <div className={`blow-input-wrap flex items-center gap-2.5 rounded-full ${compact ? "px-3 py-1.5" : "px-4 py-2.5"}`}>
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500/18 to-cyan-400/22 text-blue-700 dark:text-cyan-300">
+          <Sparkles className="h-4.5 w-4.5" />
+        </div>
         <textarea
           rows={1}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="max-h-24 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-sm outline-none placeholder:opacity-65"
+          className="max-h-24 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-sm font-medium outline-none placeholder:text-slate-600/75 dark:placeholder:text-blue-200/55"
           style={{ color: "var(--text-primary)" }}
         />
 
@@ -92,7 +94,7 @@ export function AIInputBar({
           type="button"
           onClick={() => fileRef.current?.click()}
           title="Attach files"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition hover:bg-blue-500/10"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition hover:bg-blue-500/15"
           style={{ color: "var(--text-secondary)" }}
         >
           <Paperclip className="h-4 w-4" />
@@ -102,10 +104,10 @@ export function AIInputBar({
           type="button"
           onClick={onToggleVoice}
           title="Toggle Live Voice / Push-to-Talk (Ctrl+D)"
-          className={`flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${
+          className={`flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-bold transition ${
             voiceActive
-              ? "bg-cyan-500/20 text-cyan-700 ring-1 ring-cyan-400 dark:text-cyan-300"
-              : "hover:bg-blue-500/10"
+              ? "bg-cyan-400/25 text-cyan-800 shadow-[0_0_14px_rgba(15,217,245,0.45)] ring-1 ring-cyan-400 dark:text-cyan-200"
+              : "hover:bg-blue-500/15"
           }`}
           style={{ color: voiceActive ? undefined : "var(--text-secondary)" }}
         >
@@ -120,7 +122,7 @@ export function AIInputBar({
           disabled={!prompt.trim() && status !== "acting"}
           onClick={onSubmit}
           title="Run task (Enter)"
-          className="blow-gradient-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
+          className="blow-gradient-btn flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Send className="h-4 w-4" />
         </button>
